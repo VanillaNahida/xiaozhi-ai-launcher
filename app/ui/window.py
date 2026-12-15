@@ -2,6 +2,8 @@
 
 import os
 import subprocess
+import time
+import uuid
 from PySide6.QtCore import QTimer, QUrl
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import QApplication, QSystemTrayIcon
@@ -65,7 +67,7 @@ class Window(FluentWindow):
         self.tools.migrate.clicked.connect(lambda: self.migrate())
         self.settings.folder.clicked.connect(lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(str(ROOT))))
         self.settings.ready.connect(self.install)
-        self.pending_update = None
+        self.updater = None
         self.terminal.set_font_size(self.settings.size_box.value())
         self.settings.size_box.valueChanged.connect(self.terminal.set_font_size)
         self.init_tray()
@@ -119,18 +121,6 @@ class Window(FluentWindow):
     def refresh(self):
         self.home.refresh(self.jobs, self.launcher)
         if self.exiting and not self.jobs.active:
-            if self.pending_update:
-                update = self.pending_update
-                self.pending_update = None
-                try:
-                    subprocess.Popen([str(ROOT / "runtime/conda_env/pythonw.exe"),
-                                      "-m", "updates.progress", update.source, update.tag,
-                                      str(os.getpid())], cwd=ROOT)
-                except OSError as exc:
-                    self.exiting = False
-                    self.setEnabled(True)
-                    self.warn(str(exc))
-                    return
             self.tray.hide()
             QApplication.exit()
 
@@ -267,6 +257,37 @@ class Window(FluentWindow):
         if dialog.exec():
             if self.blocked():
                 return
-            self.pending_update = update
-            self.quit_app()
+            self.start_updater(update)
         dialog.deleteLater()
+
+    def start_updater(self, update):
+        if self.updater is not None:
+            return
+        self.ready_path = ROOT / "data" / (".updater-" + uuid.uuid4().hex)
+        try:
+            with (ROOT / "desktop-update.log").open("ab") as log:
+                self.updater = subprocess.Popen(
+                    [str(ROOT / "runtime/conda_env/pythonw.exe"), "-m", "updates.progress",
+                     update.source, update.tag, str(os.getpid()), self.ready_path.name],
+                    cwd=ROOT, stdout=log, stderr=log, stdin=subprocess.DEVNULL)
+        except OSError as exc:
+            self.warn(f"无法启动更新器 · {exc}")
+            return
+        self.setEnabled(False)
+        self.updater_deadline = time.monotonic() + 30
+        QTimer.singleShot(100, self.check_updater)
+
+    def check_updater(self):
+        if self.updater.poll() is None:
+            if self.ready_path.is_file():
+                self.ready_path.unlink(missing_ok=True)
+                self.quit_app()
+                return
+            if time.monotonic() < self.updater_deadline:
+                QTimer.singleShot(100, self.check_updater)
+                return
+            self.updater.terminate()
+        self.ready_path.unlink(missing_ok=True)
+        self.updater = None
+        self.setEnabled(True)
+        self.warn("更新器未成功打开，主程序已保留。请查看 desktop-update.log。")

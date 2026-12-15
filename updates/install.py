@@ -25,9 +25,9 @@ def confirm_startup():
             (stage / "ready").touch()
 
 
-def _runtime() -> Path:
+def _runtime(*, require_helper=True) -> Path:
     pythonw = ROOT / PYTHONW
-    for file in (pythonw, _HELPER):
+    for file in ((pythonw, _HELPER) if require_helper else (pythonw,)):
         if not file.is_file():
             raise FileNotFoundError(f"缺少更新组件 {file}")
     return pythonw
@@ -90,8 +90,8 @@ def _extract(archive: Path, candidate: Path, version: str):
         raise ValueError("更新包内的 VERSION 与远端标签不一致")
 
 
-def prepare(update: Update, progress=None, verifying=None) -> Path:
-    _runtime()
+def prepare(update: Update, progress=None, verifying=None, *, standalone=True) -> Path:
+    _runtime(require_helper=standalone)
     stage = Path(tempfile.mkdtemp(prefix=PREFIX, dir=ROOT))
     try:
         archive = stage / "source.zip"
@@ -101,7 +101,8 @@ def prepare(update: Update, progress=None, verifying=None) -> Path:
         _extract(archive, stage / "candidate", update.version)
         archive.unlink()
         # Use the current installation's trusted helper, never the one from the ZIP.
-        shutil.copyfile(_HELPER, stage / "replacer.py")
+        if standalone:
+            shutil.copyfile(_HELPER, stage / "replacer.py")
         return stage
     except Exception:
         discard(stage)

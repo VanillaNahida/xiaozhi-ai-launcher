@@ -26,7 +26,7 @@ oras pull oci.cnb.cool/vanillanahida/xiaozhi-ai-launcher/launcher:v0.2.1
 
 默认每次启动在后台检查。仅当远端正式版本更高时提示。发布时可将更新说明写入对应标签的 GitHub Release 正文或仓库根目录的 `CHANGELOG.md`。客户端按所选源依次读取同标签的 CHANGELOG.md 附件、Release 正文和仓库文件，无法获取时尝试另一来源。下载始终使用所选源的对应标签 ZIP。
 
-确认更新后，控制端停止服务并退出。`updates/progress.py` 在独立进程中显示网络速度和进度，若没有 Content-Length 则显示已下载大小和动态进度条。验证通过后交给独立替换脚本安装。下载失败可以返回当前版本。
+确认更新后，控制端先启动独立更新窗口，收到窗口就绪信号才停止服务并退出。更新器预先将替换和回滚代码、字体及图标加载到内存。下载时显示网络速度和进度，若没有 Content-Length 则显示已下载大小和动态进度条。校验通过后，第二条进度条显示六个更新目标的替换进度，直到新版启动确认。下载失败可以返回当前版本。
 
 1. 将根目录 `VERSION` 改为三段数字，例如 `0.2.1`。保持桌面端兼容已发布的 Python 运行环境。
 2. 在项目根目录运行 `.\runtime\conda_env\python.exe -m unittest discover -s tests -p test_updates.py -v`，并验证 `Start.bat` 能打开主窗口。
@@ -39,7 +39,7 @@ oras pull oci.cnb.cool/vanillanahida/xiaozhi-ai-launcher/launcher:v0.2.1
 
 - `updates/sources.py` 通过 Git Smart HTTP 读取公开标签。对 `v1.2.3` 或 `1.2.3` 逐段按数字比较，选择大于本地版本的最大正式版，忽略预发布标签、分支和附注标签的解引用记录。
 - `updates/install.py` 将源码 ZIP 下载到与程序同一磁盘的 `.xiaozhi-update-*/` 临时目录。兼容 CNB 平铺文件与 GitHub 多一层目录的归档，校验 ZIP、路径、文件大小、必需文件、Python 语法和 `VERSION`。下载上限为 512 MiB，解压出的桌面端文件上限为 256 MiB。
-- `updates/replacer.py` 由已安装版本复制到临时目录。原程序启动独立的 `runtime/conda_env/pythonw.exe` 执行该脚本。脚本最多等待旧进程退出 60 秒，随后逐项将原文件移入 `previous/`，将新文件从 `candidate/` 移入根目录，再用内置 Python 重启 `main.py`。
+- `updates/progress.py` 使用已载入的 `updates/replacer.py`，不执行下载包中的替换脚本。最多等待旧进程退出 60 秒，随后逐项将原文件移入 `previous/`，将新文件从 `candidate/` 移入根目录，再用内置 Python 重启 `main.py`。
 - 新窗口调用 `updates.confirm_startup()` 后，更新器清理临时目录。若替换出错或新进程在确认前退出，更新器会尝试还原原文件并重启旧版。旧版可通过 `updates.RECOVERED` 判断已发生回滚。
 
 ## 故障处理

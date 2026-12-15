@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 import zipfile
@@ -148,6 +149,51 @@ class UpdateTests(unittest.TestCase):
         self.assertEqual(start.call_count, 2)
         self.assertEqual((self.root / "VERSION").read_text(), "old")
         self.assertEqual((self.root / "data/user.txt").read_text(), "mine")
+
+    @unittest.skipUnless(os.name == "nt", "Windows process handles")
+    def test_visible_updater_waits_before_installing(self):
+        home = sources.ROOT / "runtime/conda_env"
+        launcher = home / "Lib/venv/scripts/nt/pythonw.exe"
+        if not launcher.exists():
+            self.skipTest("Requires bundled Windows Python")
+        shutil.copyfile(launcher, self.pythonw)
+        (self.pythonw.parent / "pyvenv.cfg").write_text(
+            f"home = {home}\ninclude-system-site-packages = true\n", encoding="utf8")
+        for folder in ("app", "updates"):
+            shutil.copytree(sources.ROOT / folder, self.root / folder, dirs_exist_ok=True,
+                            ignore=shutil.ignore_patterns("__pycache__"))
+        # Only the isolated test copy uses a local download fixture.
+        with (self.root / "updates/sources.py").open("a", encoding="utf8") as f:
+            f.write("\ndef _open(url):\n    return urlopen((ROOT / 'fixture.zip').as_uri())\n")
+        code = "import os, pathlib\npathlib.Path(os.environ['XIAOZHI_UPDATE_STAGE'], 'ready').touch()"
+        (self.root / "fixture.zip").write_bytes(archive(**{"main.py": code}))
+        signal = self.root / "data" / (".updater-" + "a" * 32)
+        log = self.root / "desktop-update.log"
+        with subprocess.Popen([sys.executable, "-c", "import sys;sys.stdin.read()"],
+                              stdin=subprocess.PIPE) as parent, log.open("ab") as stream:
+            helper = subprocess.Popen([str(self.pythonw), "-m", "updates.progress", "CNB",
+                                       "v0.10.2", str(parent.pid), signal.name],
+                                      cwd=self.root, stdout=stream, stderr=stream)
+            try:
+                for _ in range(150):
+                    if signal.exists() or helper.poll() is not None:
+                        break
+                    time.sleep(.1)
+                self.assertTrue(signal.exists(), log.read_text(errors="replace"))
+                # Windows must allow moving the running updater's sources and assets
+                # before the parent exits and the download starts.
+                for path in ("updates/replacer.py", "updates/progress.py", "app/assets"):
+                    file = self.root / path
+                    file.rename(file.with_suffix(".moved"))
+                self.assertEqual((self.root / "VERSION").read_text(), "old")
+                parent.communicate(timeout=10)
+                helper.wait(timeout=15)
+                self.assertEqual((self.root / "VERSION").read_text(), "0.10.2")
+                self.assertEqual((self.root / "data/user.txt").read_text(), "mine")
+            finally:
+                if helper.poll() is None:
+                    helper.terminate()
+                    helper.wait()
 
     @unittest.skipUnless(os.name == "nt", "Windows process handles")
     def test_real_wait_swap_restart_and_cleanup(self):

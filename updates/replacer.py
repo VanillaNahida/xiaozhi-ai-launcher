@@ -60,7 +60,7 @@ def _verify_startup(proc, stage):
         time.sleep(0.2)
 
 
-def replace(stage: Path):
+def replace(stage: Path, progress=None, before_start=None):
     root = stage.parent
     previous = stage / "previous"
     candidate = stage / "candidate"
@@ -72,6 +72,10 @@ def replace(stage: Path):
             _move(root / name, previous / name)
             moved.append(name)
             _move(candidate / name, root / name)
+            if progress:
+                progress(len(moved), len(TARGETS), name)
+        if before_start:
+            before_start()
         proc = _start(root, **{STARTUP: stage.name})
         _verify_startup(proc, stage)
     except Exception:
@@ -82,6 +86,8 @@ def replace(stage: Path):
                 _move(root / name, candidate / name)
             _move(previous / name, root / name)
         previous.rmdir()
+        if before_start:
+            before_start()
         _start(root, **{ROLLBACK: "1"})
         raise
 
