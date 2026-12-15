@@ -9,8 +9,10 @@ import shutil
 import re
 
 from PySide6.QtCore import QLockFile, QTimer, Signal, Qt
-from PySide6.QtGui import QIcon, QPixmap, QFontDatabase
+from PySide6.QtGui import QColor, QIcon, QPixmap, QFontDatabase
 from PySide6.QtWidgets import QApplication, QDialog, QVBoxLayout, QLabel, QProgressBar, QPushButton
+
+from PySide6.QtWidgets import QHBoxLayout, QTreeWidget, QTreeWidgetItem, QHeaderView
 
 from app.ui.branding import LOGO
 from app.ui.fonts import DIRECTORY, UI
@@ -23,6 +25,8 @@ from .replacer import replace as replace_loaded
 class Progress(QDialog):
     received = Signal(int, int, float)
     status = Signal(str)
+    verifying = Signal()
+    manifest = Signal(object)
     replaced = Signal(int, int, str)
     finished_download = Signal(object)
 
@@ -32,33 +36,113 @@ class Progress(QDialog):
         self.pid = pid
         self.busy = True
         self.setWindowTitle("小智 AI · 软件更新")
-        self.setFixedWidth(450)
+        self.setFixedWidth(520)
+        self.setStyleSheet("""
+            QDialog {background:#f5f8fb}
+            QLabel {color:#172c40;font-size:13px}
+            QLabel[role="title"] {font-size:21px;font-weight:600}
+            QLabel[role="heading"] {font-size:15px;font-weight:600}
+            QLabel[role="muted"] {color:#586d81}
+            QLabel[role="percent"] {color:#007e80;font-size:23px;font-weight:600}
+            QLabel[role="badge"] {background:#d9f3f1;color:#006d71;padding:5px 12px;border-radius:12px}
+            QProgressBar {background:#dce8ec;border:0;border-radius:4px}
+            QProgressBar::chunk {background:#00878a;border-radius:4px}
+            QTreeWidget {background:white; border:1px solid #dfe7ee;border-radius:12px;
+                         padding:6px;color:#32495f;font-size:13px;outline:none}
+            QTreeWidget::item {height:32px;padding:0 6px}
+            QTreeWidget::item:hover {background:#eef7f8}
+            QPushButton {background:#007e80;color:white;border:0;border-radius:7px;padding:10px}
+            QPushButton:hover {background:#006d71}
+        """)
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(26, 24, 26, 24)
-        layout.setSpacing(14)
-        title = QLabel(f"{update.source}    ·    更新至 {update.tag}")
-        title.setStyleSheet("font-size:18px;font-weight:600")
+        layout.setContentsMargins(26, 22, 26, 24)
+        layout.setSpacing(10)
+
+        def label(text, role):
+            widget = QLabel(text)
+            widget.setTextFormat(Qt.PlainText)
+            widget.setProperty("role", role)
+            return widget
+
+        def row(left, right):
+            line = QHBoxLayout()
+            line.addWidget(left)
+            line.addStretch()
+            line.addWidget(right)
+            layout.addLayout(line)
+            return line
+
+        header = row(label(f"更新至 {update.tag}", "title"), label(f"更新源：{update.source}", "badge"))
+        logo = QLabel()
+        logo.setPixmap(self.windowIcon().pixmap(48, 48))
+        header.insertWidget(0, logo)
+        header.setSpacing(12)
+        layout.addSpacing(6)
+        self.phase = label("准备更新", "heading")
+        self.percent = label("0%", "percent")
+        row(self.phase, self.percent)
         self.bar = QProgressBar()
-        self.bar.setRange(0, 0)
-        self.bar.setStyleSheet("QProgressBar::chunk{background:#00858b;border-radius:4px}")
-        self.label = QLabel("正在等待主程序和服务退出…")
-        self.install_bar = QProgressBar()
-        self.install_bar.setRange(0, len(replacer.TARGETS))
-        self.install_bar.setValue(0)
-        self.install_bar.setStyleSheet(self.bar.styleSheet())
-        self.install_label = QLabel("等待下载完成")
-        self.label.setTextFormat(Qt.PlainText)
+        self.bar.setFixedHeight(8)
+        self.bar.setTextVisible(False)
+        self.bar.setValue(0)
+        layout.addWidget(self.bar)
+        self.label = label("正在等待主程序和服务退出…", "muted")
         self.label.setWordWrap(True)
+        layout.addWidget(self.label)
+        layout.addSpacing(12)
+        self.count = label("", "muted")
+        row(label("文件替换", "heading"), self.count)
+        self.files = QTreeWidget()
+        self.files.setColumnCount(2)
+        self.files.setHeaderHidden(True)
+        self.files.setRootIsDecorated(False)
+        self.files.setSelectionMode(QTreeWidget.NoSelection)
+        self.files.setTextElideMode(Qt.ElideMiddle)
+        self.files.header().setStretchLastSection(False)
+        self.files.header().setSectionResizeMode(0, QHeaderView.Stretch)
+        self.files.header().setSectionResizeMode(1, QHeaderView.Fixed)
+        self.files.setColumnWidth(1, 82)
+        self.files.setFixedHeight(206)
+        layout.addWidget(self.files)
+        self.populate({name: [name] for name in replacer.TARGETS})
         self.restart = QPushButton("返回当前版本")
         self.restart.hide()
         self.restart.clicked.connect(self.restore)
-        for widget in (title, QLabel("下载更新包"), self.bar, self.label,
-                       QLabel("替换程序文件"), self.install_bar, self.install_label, self.restart):
-            layout.addWidget(widget)
+        layout.addWidget(self.restart)
         self.received.connect(self.show_progress)
         self.status.connect(self.label.setText)
+        self.verifying.connect(self.verify)
+        self.manifest.connect(self.populate)
         self.replaced.connect(self.show_replacement)
         self.finished_download.connect(self.complete)
+
+    def populate(self, groups):
+        self.files.clear()
+        self.groups = {}
+        self.completed = 0
+        for name, paths in groups.items():
+            items = self.groups[name] = []
+            for path in paths:
+                item = QTreeWidgetItem(self.files, [path, "待替换"])
+                item.setToolTip(0, path)
+                item.setTextAlignment(1, Qt.AlignCenter)
+                item.setForeground(1, QColor("#738497"))
+                items.append(item)
+        self.show_count()
+
+    def show_count(self):
+        self.count.setText(f"{self.completed} / {self.files.topLevelItemCount()}")
+
+    def advance(self, phase, value):
+        self.phase.setText(phase)
+        self.bar.setRange(0, 100)
+        self.bar.setValue(value)
+        self.percent.setText(f"{value}%")
+
+    def verify(self):
+        self.advance("校验与解压", 70)
+        self.label.setText("正在检查更新包并准备文件列表…")
+
 
     def download(self):
         stage = None
@@ -67,8 +151,16 @@ class Progress(QDialog):
             replacer.wait_for_exit(self.pid)
             self.status.emit("正在连接下载源…")
             stage = install.prepare(self.update_info, self.received.emit,
-                                    lambda: self.status.emit("正在校验并解压源码…"),
-                                    standalone=False)
+                                    self.verifying.emit, standalone=False)
+            candidate = stage / "candidate"
+            groups = {}
+            for name in replacer.TARGETS:
+                target = candidate / name
+                groups[name] = sorted(
+                    path.relative_to(candidate).as_posix()
+                    for path in target.rglob("*") if path.is_file()
+                ) if target.is_dir() else [name]
+            self.manifest.emit(groups)
             self.replaced.emit(0, len(replacer.TARGETS), "")
             replace_loaded(stage, self.replaced.emit, self.unlock)
             logging.info("新版已启动，更新完成")
@@ -85,35 +177,50 @@ class Progress(QDialog):
             self.lock.unlock()
 
     def show_replacement(self, done, total, name):
-        self.bar.setRange(0, 100)
-        self.bar.setValue(100)
-        self.label.setText("下载与校验完成")
-        self.install_bar.setRange(0, total)
-        self.install_bar.setValue(done)
-        message = f"已替换 {done}/{total}    {name}" if done else "准备替换文件…"
+        items = self.groups.get(name, [])
+        for item in items:
+            item.setText(1, "已替换")
+            item.setForeground(1, QColor("#007e80"))
+        if items:
+            self.files.scrollToItem(items[-1])
+        self.completed += len(items)
+        self.show_count()
+        self.advance("正在替换文件", 75 + 23 * done // total)
+        self.label.setText(f"已替换 {name}" if done else "正在安装新版文件…")
         if done == total:
-            message += "    正在启动新版…"
-        self.install_label.setText(message)
+            self.phase.setText("正在启动新版")
+            self.label.setText("文件已替换，正在等待主窗口启动…")
 
     def show_progress(self, done, total, speed):
         amount = f"{done / 1048576:.2f} MiB"
-        if total:
-            self.bar.setRange(0, total)
-            self.bar.setValue(done)
+        if total > 0:
+            self.advance("正在下载更新包", min(70, done * 70 // total))
             amount += f" / {total / 1048576:.2f} MiB"
+        else:
+            self.phase.setText("正在下载更新包")
+            self.bar.setRange(0, 0)
+            self.percent.clear()
         rate = f"{speed / 1048576:.2f} MiB/s" if speed >= 1048576 else f"{speed / 1024:.1f} KiB/s"
         self.label.setText(f"{amount}     ·     {rate}")
 
     def complete(self, result):
         if result is None:
-            self.install_label.setText("更新完成，新版已启动。")
-            QTimer.singleShot(900, self.accept)
+            self.advance("更新完成", 100)
+            self.label.setText("新版已启动，此窗口即将关闭。")
+            QTimer.singleShot(1800, self.accept)
             return
         self.busy = False
         self.bar.hide()
-        self.install_label.setText("请查看 desktop-update.log")
-        self.label.setText(f"更新失败：{result}")
+        self.percent.clear()
+        self.phase.setText("更新失败")
+        self.count.setText("更新未完成")
+        for items in self.groups.values():
+            for item in items:
+                item.setText(1, "未更新")
+                item.setForeground(1, QColor("#a74a32"))
+        self.label.setText(f"{result}\n详情请查看 desktop-update.log")
         self.restart.show()
+
 
     def reject(self):
         if not self.busy:
