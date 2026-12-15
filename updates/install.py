@@ -90,12 +90,14 @@ def _extract(archive: Path, candidate: Path, version: str):
         raise ValueError("更新包内的 VERSION 与远端标签不一致")
 
 
-def prepare(update: Update) -> Path:
+def prepare(update: Update, progress=None, verifying=None) -> Path:
     _runtime()
     stage = Path(tempfile.mkdtemp(prefix=PREFIX, dir=ROOT))
     try:
         archive = stage / "source.zip"
-        sources.download(update, archive)
+        sources.download(update, archive, progress)
+        if verifying:
+            verifying()
         _extract(archive, stage / "candidate", update.version)
         archive.unlink()
         # Use the current installation's trusted helper, never the one from the ZIP.

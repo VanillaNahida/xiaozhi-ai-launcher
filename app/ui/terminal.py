@@ -15,7 +15,7 @@ from qfluentwidgets import (
 
 from .branding import SERVICE_LOGOS, service_icon
 from .fonts import terminal_font
-from ..services.tools import CONFIG, CONFIG_HINT, MYSQL_INIT
+from ..services.tools import CONFIG, CONFIG_HINT
 
 CLOSE_HINT = "按回车键关闭终端"
 
@@ -118,9 +118,6 @@ class _Session(QWidget):
         self.send = PrimaryPushButton(Icon.SEND, "发送")
         self.send.setFixedHeight(38)
         self.send.clicked.connect(self.submit)
-        font = terminal_font()
-        self.log.setFont(font)
-        self.entry.setFont(font)
 
         controls = QHBoxLayout()
         controls.addWidget(self.entry, 1)
@@ -179,6 +176,7 @@ class TerminalPage(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setObjectName("terminal")
+        self.font_size = 12
         self.sessions: dict[str, _Session] = {}
         layout = QVBoxLayout(self)
         layout.setContentsMargins(20, 42, 20, 20)
@@ -287,9 +285,20 @@ class TerminalPage(QWidget):
     def _index(self, name):
         return next(i for i in range(self.tabs.count()) if self.tabs.tabText(i) == name)
 
+    def set_font_size(self, size):
+        self.font_size = size
+        for session in self.sessions.values():
+            self._apply_font(session)
+
+    def _apply_font(self, session):
+        font = terminal_font(self.font_size)
+        session.log.setFont(font)
+        session.entry.setFont(font)
+
     def _ensure(self, name: str):
         if name not in self.sessions:
             session = _Session(name)
+            self._apply_font(session)
             self.sessions[name] = session
             session.submitted.connect(self.inputSubmitted)
             self.stack.addWidget(session)
@@ -311,7 +320,7 @@ class TerminalPage(QWidget):
         session = self.sessions.get(name)
         if not session:
             return
-        if code == 0 and name == MYSQL_INIT and self.stack.currentWidget() is not session:
+        if code == 0:
             self._remove(session)
             return
         if not session.closing:

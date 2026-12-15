@@ -1,5 +1,7 @@
 """Wire pages, tray actions and process events without owning command definitions."""
 
+import os
+import subprocess
 from PySide6.QtCore import QTimer, QUrl
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import QApplication, QSystemTrayIcon
@@ -63,7 +65,9 @@ class Window(FluentWindow):
         self.tools.migrate.clicked.connect(lambda: self.migrate())
         self.settings.folder.clicked.connect(lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(str(ROOT))))
         self.settings.ready.connect(self.install)
-        self.settings.notice.connect(self.warn)
+        self.pending_update = None
+        self.terminal.set_font_size(self.settings.size_box.value())
+        self.settings.size_box.valueChanged.connect(self.terminal.set_font_size)
         self.init_tray()
         self.refresh()
 
@@ -71,10 +75,10 @@ class Window(FluentWindow):
         if not (ROOT / WELCOME).exists():
             self.migrate(first=True)
         if self.settings.auto.isChecked() and not updates.RECOVERED:
-            QTimer.singleShot(750, lambda: self.settings.fetch(True))
+            QTimer.singleShot(750, self.settings.fetch)
 
     def migrate(self, first=False):
-        if self.jobs.active or self.launcher.phase or self.settings.busy or self.settings.staged:
+        if self.jobs.active or self.launcher.phase or self.settings.busy:
             self.warn("迁移前请停止全部服务和终端，并完成桌面更新。")
             return
         self.migrating = True
@@ -115,6 +119,18 @@ class Window(FluentWindow):
     def refresh(self):
         self.home.refresh(self.jobs, self.launcher)
         if self.exiting and not self.jobs.active:
+            if self.pending_update:
+                update = self.pending_update
+                self.pending_update = None
+                try:
+                    subprocess.Popen([str(ROOT / "runtime/conda_env/pythonw.exe"),
+                                      "-m", "updates.progress", update.source, update.tag,
+                                      str(os.getpid())], cwd=ROOT)
+                except OSError as exc:
+                    self.exiting = False
+                    self.setEnabled(True)
+                    self.warn(str(exc))
+                    return
             self.tray.hide()
             QApplication.exit()
 
@@ -232,25 +248,25 @@ class Window(FluentWindow):
         if self.migrating:
             self.restore()
             return
-        if self.settings.busy:
-            self.warn("正在检查或下载更新，请稍后再退出。")
+        if self.exiting:
             return
-        if self.settings.staged:
-            updates.discard(self.settings.staged)
-            self.settings.staged = None
         self.exiting = True
         self.setEnabled(False)
         self.stop_all()
         self.refresh()
 
     def install(self):
-        if self.jobs.active or self.launcher.phase:
-            self.warn(self.settings.status.text())
+        if self.exiting or self.migrating:
             return
-        try:
-            updates.launch(self.settings.staged)
-        except Exception as exc:
-            self.warn(f"无法启动更新器 · {exc}")
+        if not self.isVisible() or self.isMinimized():
+            self.tray.showMessage("发现新版本", self.settings.status.text())
             return
-        self.tray.hide()
-        QApplication.exit()
+        from .update_dialog import UpdateDialog
+        update = self.settings.available
+        dialog = UpdateDialog(self, update, self.settings.notes)
+        if dialog.exec():
+            if self.blocked():
+                return
+            self.pending_update = update
+            self.quit_app()
+        dialog.deleteLater()

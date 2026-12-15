@@ -62,7 +62,7 @@ class Processes(QObject):
                 return
             status = "已停止" if stopped else f"已退出，退出码 {code}"
             self.output.emit(name, f"\n{name} {status}\n")
-            self.finished.emit(name, -1 if stopped else code)
+            self.finished.emit(name, code if not stopped or code == 0 else -1)
             self.changed.emit()
 
         def error(reason):

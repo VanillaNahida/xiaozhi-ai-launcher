@@ -14,6 +14,10 @@
 
 ## 发布新版本
 
+默认每次启动在后台检查。仅当远端正式版本更高时提示。发布时可将更新说明写入对应标签的 GitHub Release 正文或仓库根目录的 `CHANGELOG.md`。客户端按所选源依次读取同标签的 CHANGELOG.md 附件、Release 正文和仓库文件，无法获取时尝试另一来源。下载始终使用所选源的对应标签 ZIP。
+
+确认更新后，控制端停止服务并退出。`updates/progress.py` 在独立进程中显示网络速度和进度，若没有 Content-Length 则显示已下载大小和动态进度条。验证通过后交给独立替换脚本安装。下载失败可以返回当前版本。
+
 1. 将根目录 `VERSION` 改为三段数字，例如 `0.2.1`。保持桌面端兼容已发布的 Python 运行环境。
 2. 在项目根目录运行 `.\runtime\conda_env\python.exe -m unittest discover -s tests -p test_updates.py -v`，并验证 `Start.bat` 能打开主窗口。
 3. 将修改推送至 GitHub，在对应提交上创建并推送与 VERSION 匹配的正式标签，例如 `v0.2.1`。工作流会同步到 CNB。请勿将本地配置、数据库、密钥或大型运行环境提交到源码仓库。

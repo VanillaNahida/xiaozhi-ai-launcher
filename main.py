@@ -4,6 +4,8 @@ import os
 import sys
 from app.ui.branding import app_icon
 from PySide6.QtWidgets import QApplication, QMessageBox
+from PySide6.QtCore import QLockFile
+from pathlib import Path
 from app.instance import SingleInstance
 
 
@@ -13,6 +15,11 @@ def main():
         from ctypes import windll
         windll.shell32.SetCurrentProcessExplicitAppUserModelID("VanillaNahida.XiaozhiDesktop")
     app = QApplication(sys.argv)
+    lock = QLockFile(str(Path(__file__).resolve().parent / ".desktop-update.lock"))
+    lock.setStaleLockTime(0)
+    if not lock.tryLock(1000):
+        return 0
+    lock.unlock()
     app.setWindowIcon(app_icon())
     app.setApplicationName("XiaozhiDesktop")
     app.setOrganizationName("VanillaNahida")
@@ -36,7 +43,8 @@ def main():
         import updates
         updates.confirm_startup()
         from PySide6.QtCore import QTimer
-        QTimer.singleShot(0, window.welcome)
+        if not os.environ.pop("XIAOZHI_SKIP_CHECK", ""):
+            QTimer.singleShot(0, window.welcome)
         return app.exec()
     except Exception as exc:
         import traceback

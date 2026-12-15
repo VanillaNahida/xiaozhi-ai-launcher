@@ -44,6 +44,24 @@ def git_response(*tags):
 
 
 class TagTests(unittest.TestCase):
+    def test_release_notes_and_fallback(self):
+        update = updates.Update("CNB", "v0.10.2")
+        responses = [OSError(), BytesIO(b'{"body":"Release notes"}')]
+        with patch.object(sources, "_open", side_effect=responses):
+            self.assertEqual(sources.notes(update), "Release notes")
+        with patch.object(sources, "_open", side_effect=OSError()):
+            self.assertIn("暂无", sources.notes(update))
+
+    def test_download_progress(self):
+        response = BytesIO(b"zip")
+        response.headers = {"Content-Length": "3"}
+        events = []
+        with tempfile.TemporaryDirectory() as tmp, patch.object(sources, "_open", return_value=response):
+            sources.download(updates.Update("CNB", "v0.10.2"), Path(tmp) / "test.zip",
+                             lambda *args: events.append(args))
+        self.assertEqual(events[-1][:2], (3, 3))
+        self.assertGreater(events[-1][2], 0)
+
     def test_cnb_default_numeric_order_and_github_url(self):
         raw = git_response("v0.10.2", "v0.9.3", "v1.0.0-rc.1", "v0.10.2^{}")
         with patch.object(sources, "_open", return_value=raw) as request, patch.object(sources, "VERSION", "0.9.9"):

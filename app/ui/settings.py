@@ -2,7 +2,7 @@
 
 import threading
 from PySide6.QtCore import QSettings, Signal
-from qfluentwidgets import (CheckBox, ComboBox, FluentIcon as Icon,
+from qfluentwidgets import (CheckBox, SpinBox, ComboBox, FluentIcon as Icon,
                             PrimaryPushButton, PushButton)
 
 import updates
@@ -37,12 +37,12 @@ class ToolsPage(Page):
 class SettingsPage(Page):
     result = Signal(object)
     ready = Signal()
-    notice = Signal(str)
+
 
     def __init__(self):
         super().__init__("settings", "设置与更新")
         self.settings = QSettings("VanillaNahida", "XiaozhiDesktop")
-        self.staged = None
+
         self.available = None
         self.busy = False
         self.section("桌面端")
@@ -56,9 +56,9 @@ class SettingsPage(Page):
         self.source.setCurrentText(self.settings.value("source", "CNB"))
         self.source.currentTextChanged.connect(self.source_changed)
         self.content.addWidget(source)
-        self.auto = CheckBox("启动时自动检查并安装更新")
-        self.auto.setChecked(self.settings.value("auto", False, type=bool))
-        self.auto.toggled.connect(lambda b: self.settings.setValue("auto", b))
+        self.auto = CheckBox("启动时静默检查更新")
+        self.auto.setChecked(self.settings.value("checkOnStartup", True, type=bool))
+        self.auto.toggled.connect(lambda b: self.settings.setValue("checkOnStartup", b))
         self.content.addWidget(self.auto)
         self.status = muted("更新会重启控制端，并保留服务端、配置、数据库及运行环境。")
         self.status.setWordWrap(True)
@@ -68,6 +68,14 @@ class SettingsPage(Page):
         self.content.addWidget(self.path)
         self.folder = self.path.add(PushButton("打开目录"))
         self.content.addWidget(Row(Icon.CODE, "内置 Python", str(ROOT / "runtime/conda_env/python.exe")))
+        self.section("终端")
+        row = Row(Icon.FONT_SIZE, "终端字号", "同时调整日志和输入框，默认 12 px")
+        self.size_box = row.add(SpinBox())
+        self.size_box.setRange(9, 28)
+        self.size_box.setSuffix(" px")
+        self.size_box.setValue(self.settings.value("terminalSize", 12, type=int))
+        self.size_box.valueChanged.connect(lambda value: self.settings.setValue("terminalSize", value))
+        self.content.addWidget(row)
         self.section("窗口")
         self.content.addWidget(Row(Icon.FONT, "内嵌字体", "本软件使用 MiSans 字体。终端使用 JetBrains Mono，中文回退至 MiSans。"))
         self.content.addWidget(Row(Icon.HIDE, "关闭时最小化到托盘", "再次启动会恢复已有窗口。要完全退出，请使用托盘菜单。"))
@@ -83,24 +91,25 @@ class SettingsPage(Page):
         self.status.setText(f"当前使用 {value}。")
 
     def clicked(self):
-        if self.staged:
+        if self.available:
             self.ready.emit()
         else:
-            self.fetch(False)
+            self.fetch()
 
-    def fetch(self, automatic):
+    def fetch(self):
         if self.busy:
             return
         self.busy = True
-        self.automatic = automatic
         self.source.setEnabled(False)
         self.check.setEnabled(False)
-        source, update = self.source.currentText(), self.available
-        self.status.setText(f"正在从 {source} 下载并校验源码包…" if update else f"正在读取 {source} 的版本标签…")
+        source = self.source.currentText()
+        self.status.setText(f"正在读取 {source} 的版本标签…")
 
         def worker():
             try:
-                result = updates.prepare(update) if update else updates.check(source)
+                from updates.sources import notes
+                update = updates.check(source)
+                result = (update, notes(update)) if update else None
             except Exception as exc:
                 result = exc
             self.result.emit(result)
@@ -111,20 +120,11 @@ class SettingsPage(Page):
         self.source.setEnabled(True)
         self.check.setEnabled(True)
         if isinstance(result, Exception):
-            self.status.setText(f"更新失败 · {result}")
-            if self.automatic:
-                self.notice.emit(self.status.text())
+            self.status.setText(f"检查失败 · {result}")
         elif result is None:
-            self.status.setText("当前已是最新稳定版本。")
-        elif isinstance(result, updates.Update):
-            self.available = result
-            self.check.setText("下载并重启")
-            self.status.setText(f"发现新版本 {result.tag}。安装时需停止所有服务和终端。")
-            if self.automatic:
-                self.fetch(True)
+            self.status.setText("没有发现更高版本。")
         else:
-            self.staged = result
-            self.source.setEnabled(False)
-            self.check.setText("重启并安装")
-            self.status.setText("新版本已就绪。请停止所有服务和终端后重启并安装。")
+            self.available, self.notes = result
+            self.check.setText("查看更新")
+            self.status.setText(f"发现新版本 {self.available.tag}")
             self.ready.emit()

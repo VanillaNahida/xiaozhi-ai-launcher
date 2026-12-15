@@ -18,8 +18,8 @@ def load_fonts(app):
     app.setFont(font)
 
 
-def terminal_font():
+def terminal_font(size=12):
     font = QFont()
     font.setFamilies([MONO, UI])
-    font.setPixelSize(15)
+    font.setPixelSize(size)
     return font

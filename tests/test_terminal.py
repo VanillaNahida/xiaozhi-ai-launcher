@@ -59,10 +59,47 @@ class TerminalTest(unittest.TestCase):
             session = page.sessions[CONFIG]
             self.assertFalse(session.entry.isEnabled())
             self.assertEqual(session.entry.placeholderText(), "请在弹出的窗口中完成密钥配置")
-            page.finish(CONFIG, 0)
+            page.finish(CONFIG, 1)
             self.assertIn("按回车键关闭终端", session.log.toPlainText())
             QTest.keyClick(session.log, key)
             self.assertNotIn(CONFIG, page.sessions)
+
+    def test_success_closes_foreground_and_font_updates(self):
+        page = self.page
+        page.open_tab("A")
+        self.assertEqual(page.sessions["A"].log.font().pixelSize(), 12)
+        page.set_font_size(17)
+        page.open_tab("B")
+        for tab in page.sessions.values():
+            self.assertEqual(tab.entry.font().pixelSize(), 17)
+            self.assertEqual(tab.log.font().pixelSize(), 17)
+        page.finish("B", 0)
+        self.assertNotIn("B", page.sessions)
+
+    def test_update_windows(self):
+        from updates import Update
+        from updates.progress import Progress
+        from app.ui.update_dialog import UpdateDialog
+        from app.ui.settings import SettingsPage
+        update = Update("CNB", "v9.0.0")
+        settings = SettingsPage()
+        events = []
+        settings.ready.connect(lambda: events.append(settings.notes))
+        settings.handle(None)
+        settings.handle(OSError())
+        self.assertFalse(events)
+        settings.handle((update, "更新说明内容"))
+        self.assertEqual(events, ["更新说明内容"])
+        dialog = UpdateDialog(self.page, update, settings.notes)
+        self.assertEqual(dialog.yesButton.text(), "立即更新")
+        progress = Progress(update, 1)
+        progress.show_progress(512, 1024, 1048576)
+        self.assertEqual(progress.bar.value(), 512)
+        self.assertIn("1.00 MiB/s", progress.label.text())
+        progress.show_progress(512, 0, 512)
+        self.assertIn("KiB/s", progress.label.text())
+        settings.deleteLater()
+        progress.deleteLater()
 
     def test_order_and_drafts_survive_reordering(self):
         page = self.page

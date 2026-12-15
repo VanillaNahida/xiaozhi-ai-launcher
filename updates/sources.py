@@ -1,6 +1,8 @@
 """Read remote Git tags and download the corresponding source archive."""
 
 import re
+import time
+import json
 from dataclasses import dataclass
 from pathlib import Path
 from urllib.error import HTTPError
@@ -37,7 +39,10 @@ class Update:
 
 
 def _open(url):
-    request = Request(url, headers={"User-Agent": f"XiaozhiDesktop/{VERSION}"})
+    headers = {"User-Agent": f"XiaozhiDesktop/{VERSION}"}
+    if url.startswith("https://api."):
+        headers["Accept"] = "application/json"
+    request = Request(url, headers=headers)
     try:
         response = urlopen(request, timeout=30)
     except HTTPError as exc:
@@ -76,22 +81,53 @@ def check(source: str = "CNB") -> Update | None:
     newest = max((Update(source, tag) for tag in _tags(raw)),
                  key=lambda item: _number(item.version), default=None)
     if newest is None:
-        raise ValueError("仓库尚未发布正式版本标签（如 v1.2.3）")
+        if b" refs/tags/" in raw:
+            raise ValueError("仓库尚未发布正式版本标签")
+        return None
     if _number(newest.version) > _number(Update(source, VERSION).version):
         return newest
     return None
 
 
-def download(update: Update, target: Path) -> None:
+def notes(update):
+    for source in dict.fromkeys((update.source, *SOURCES)):
+        base = f"{HOSTS[source]}/{REPO}"
+        if source == "CNB":
+            release = base + "/-/releases"
+            api = f"https://api.cnb.cool/{REPO}/-/releases/tags/{update.tag}"
+            raw = f"{base}/-/git/raw/{update.tag}/CHANGELOG.md"
+        else:
+            release = base + "/releases"
+            api = f"https://api.github.com/repos/{REPO}/releases/tags/{update.tag}"
+            raw = f"https://raw.githubusercontent.com/{REPO}/{update.tag}/CHANGELOG.md"
+        for url in (f"{release}/download/{update.tag}/CHANGELOG.md", api, raw):
+            try:
+                with _open(url) as response:
+                    text = response.read(128 * 1024).decode("utf-8-sig").strip()
+                if url == api:
+                    text = json.loads(text).get("body") or ""
+                if text and not text.startswith("<"):
+                    return text
+            except (OSError, RuntimeError, ValueError, AttributeError):
+                continue
+    return "此版本暂无更新说明。"
+
+
+def download(update: Update, target: Path, progress=None) -> None:
     total = 0
     with _open(update.url) as response, target.open("xb") as output:
         size = int(response.headers.get("Content-Length", "0"))
         if size > MAX_DOWNLOAD:
             raise ValueError("更新包超过 512 MiB")
-        while chunk := response.read(256 * 1024):
+        last, previous = time.monotonic(), 0
+        while chunk := response.read(64 * 1024):
             total += len(chunk)
             if total > MAX_DOWNLOAD:
                 raise ValueError("更新包超过 512 MiB")
             output.write(chunk)
+            now = time.monotonic()
+            if progress and (now - last >= .25 or total == size):
+                progress(total, size, (total - previous) / max(.001, now - last))
+                last, previous = now, total
     if size and size != total:
         raise ValueError("更新包下载不完整")
