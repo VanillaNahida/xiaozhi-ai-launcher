@@ -1,27 +1,23 @@
 """Tabbed process console. The controller owns the processes and their lifetimes."""
 
-import re
 
 from PySide6.QtCore import QSize, Qt, Signal
-from PySide6.QtGui import QKeySequence, QShortcut, QTextCursor
+from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
-    QApplication, QHBoxLayout, QLabel, QLineEdit, QPlainTextEdit, QStackedWidget,
+    QApplication, QHBoxLayout, QLabel, QStackedWidget,
     QTabBar, QToolButton, QVBoxLayout, QWidget,
 )
 from qfluentwidgets import (
-    CaptionLabel, FluentIcon as Icon, MessageBox, PrimaryPushButton, PushButton,
+    CaptionLabel, FluentIcon as Icon, MessageBox, PushButton,
     SubtitleLabel, Theme, TransparentPushButton,
 )
 
 from .branding import SERVICE_LOGOS, service_icon
+from .console import Console
 from .fonts import terminal_font
 from ..services.tools import CONFIG, CONFIG_HINT
 
 CLOSE_HINT = "按回车键关闭终端"
-
-# Windows programs can emit CSI (colors, cursor control) and OSC (titles,
-# hyperlinks) even when their stdout is redirected into a pipe.
-_ESCAPE = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\].*?(?:\x07|\x1b\\)|[^\[\]])", re.S)
 
 _CONSOLE_STYLE = """
 QWidget#console { background: #111B24; border-radius: 12px; }
@@ -50,12 +46,6 @@ QScrollBar:vertical { width: 10px; background: transparent; }
 QScrollBar::handle:vertical { background: #455965; border-radius: 4px; min-height: 24px; }
 QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }
 QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: transparent; }
-QLineEdit {
-    color: #EEFAFF; background: #1D2C38; padding: 8px 12px;
-    border: 1px solid #314754; border-radius: 7px;
-    placeholder-text-color: #9EAFBA; selection-background-color: #176D79;
-}
-QLineEdit:focus { border-color: #43D7C6; }
 """
 
 
@@ -106,70 +96,28 @@ class _Session(QWidget):
         self.running = False
         self.ended = False
         self.closing = False
-        self._incomplete = ""
-        self.log = QPlainTextEdit()
-        self.log.setReadOnly(True)
-        self.log.setMaximumBlockCount(5000)
-        self.log.setAccessibleName(name + " 输出")
-        self.entry = QLineEdit()
-        self.entry.setAccessibleName(name + " 输入")
-        self.entry.setClearButtonEnabled(True)
-        self.entry.returnPressed.connect(self.submit)
-        self.send = PrimaryPushButton(Icon.SEND, "发送")
-        self.send.setFixedHeight(38)
-        self.send.clicked.connect(self.submit)
-
-        controls = QHBoxLayout()
-        controls.addWidget(self.entry, 1)
-        controls.addWidget(self.send)
+        self.log = Console()
+        self.log.setAccessibleName(name + " 终端")
+        self.log.submitted.connect(lambda text: self.submitted.emit(name, text))
         layout = QVBoxLayout(self)
         layout.setContentsMargins(14, 12, 14, 14)
-        layout.addWidget(self.log, 1)
-        layout.addLayout(controls)
-        self.set_running(False)
+        layout.addWidget(self.log)
 
-    def set_running(self, running: bool):
-        self.ended = not running and self.running
-        self.running = running
-        interactive = running and self.name != CONFIG
-        self.entry.setEnabled(interactive)
-        self.send.setEnabled(interactive)
-        if running:
-            hint = CONFIG_HINT if self.name == CONFIG else "输入内容，按 Enter 发送"
-        else:
-            hint = CLOSE_HINT if self.ended else "当前进程未运行"
-        self.entry.setPlaceholderText(hint)
-        if not running:
-            self._incomplete = ""
-            self.entry.clear()
-
-    def submit(self):
-        if self.running:
-            text = self.entry.text()
-            self.entry.clear()
-            self.submitted.emit(self.name, text)
-
-    def append_output(self, text: str):
-        text = _ESCAPE.sub("", self._incomplete + text)
-        # An escape sequence or CRLF may be split across two process reads.
-        text, sep, tail = text.partition("\x1b")
-        self._incomplete = sep + tail if len(tail) < 2048 else ""
-        if text.endswith("\r") and not self._incomplete:
-            text, self._incomplete = text[:-1], "\r"
-        if not text:
+    def set_running(self, running):
+        if self.running == running:
             return
-        scrollbar = self.log.verticalScrollBar()
-        follow = scrollbar.maximum() - scrollbar.value() <= 1
-        # Do not replace a user's selection when a new log line arrives.
-        cursor = QTextCursor(self.log.document())
-        cursor.movePosition(QTextCursor.End)
-        cursor.insertText(text)
-        if follow:
-            scrollbar.setValue(scrollbar.maximum())
+        self.running = running
+        self.ended = not running
+        self.log.setReadOnly(not running or self.name == CONFIG)
+        self.log.setToolTip(CONFIG_HINT if self.name == CONFIG else "点击输入，按回车发送")
+        if not running:
+            self.log.reset_input()
+
+    def append_output(self, text):
+        self.log.output(text)
 
 
 class TerminalPage(QWidget):
-    newRequested = Signal()
     stopRequested = Signal(str)
     inputSubmitted = Signal(str, str)
 
@@ -208,9 +156,7 @@ class TerminalPage(QWidget):
         row.setSpacing(4)
         self.tabs = _Tabs()
         self.tabs.setFixedHeight(40)
-        self.add = _tool(Icon.ADD, "新建命令行 (Ctrl+T)", 30)
         row.addWidget(self.tabs)
-        row.addWidget(self.add)
         row.addStretch()
         body.addWidget(strip)
         self.stack = QStackedWidget()
@@ -221,12 +167,10 @@ class TerminalPage(QWidget):
 
         self.tabs.currentChanged.connect(self._select)
         self.tabs.tabCloseRequested.connect(self._close)
-        self.add.clicked.connect(self.newRequested)
         self.copy.clicked.connect(self._copy)
         self.clear.clicked.connect(lambda: self.stack.currentWidget().log.clear())
         self.stop.clicked.connect(lambda: self.stopRequested.emit(self.stack.currentWidget().name))
         for keys, action in (
-            ("Ctrl+T", self.newRequested.emit),
             ("Ctrl+W", lambda: self._close(self.tabs.currentIndex())),
             ("Ctrl+Tab", lambda: self._cycle(1)),
             ("Ctrl+Shift+Tab", lambda: self._cycle(-1)),
@@ -250,9 +194,7 @@ class TerminalPage(QWidget):
         icon.setPixmap(Icon.COMMAND_PROMPT.icon(Theme.DARK, color="#43D7C6").pixmap(48, 48))
         label = QLabel("启动服务后，每个进程会在独立标签页中显示。")
         label.setStyleSheet("color: #BBCDD7; font-size: 15px")
-        launch = PrimaryPushButton(Icon.ADD, "新建命令行")
-        launch.clicked.connect(self.newRequested)
-        for widget in (icon, label, launch):
+        for widget in (icon, label):
             layout.addWidget(widget, 0, Qt.AlignHCenter)
         layout.addStretch()
         return page
@@ -293,7 +235,6 @@ class TerminalPage(QWidget):
     def _apply_font(self, session):
         font = terminal_font(self.font_size)
         session.log.setFont(font)
-        session.entry.setFont(font)
 
     def _ensure(self, name: str):
         if name not in self.sessions:

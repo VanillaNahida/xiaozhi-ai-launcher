@@ -38,6 +38,8 @@ class Processes(QObject):
         proc = QProcess(self)
         env = environment(self.root)
         env.insert("PYTHONIOENCODING", command.encoding + ":replace")
+        env.insert("FORCE_COLOR", "1")
+        env.insert("TERM", "xterm-256color")
         proc.setProcessEnvironment(env)
         proc.setProperty("encoding", command.encoding)
         proc.setWorkingDirectory(str(command.cwd))

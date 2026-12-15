@@ -11,7 +11,7 @@ from qfluentwidgets import (Action, FluentIcon as Icon, FluentWindow, InfoBar, M
                             NavigationItemPosition, SystemTrayMenu)
 
 import updates
-from ..services.commands import AI, MYSQL, PORTS, ROOT, services, shell
+from ..services.commands import AI, MYSQL, PORTS, ROOT, services
 from ..services.launcher import CONSOLE_URL, Launcher, listening
 from ..services.processes import Processes
 from ..services.tools import CONFIG, MYSQL_INIT, SERVER_UPDATE, TEST_PAGE, tools
@@ -19,6 +19,7 @@ from .branding import app_icon
 from .home import HomePage
 from .migration import MigrationDialog
 from ..services.migration import WELCOME
+from .about import AboutPage
 from .settings import SettingsPage, ToolsPage
 from .terminal import TerminalPage
 
@@ -41,13 +42,16 @@ class Window(FluentWindow):
         self.addSubInterface(self.terminal, Icon.COMMAND_PROMPT, "终端")
         self.addSubInterface(self.tools, Icon.DEVELOPER_TOOLS, "配置与工具")
         self.addSubInterface(self.settings, Icon.SETTING, "设置与更新", NavigationItemPosition.BOTTOM)
+        self.about = AboutPage()
+        self.addSubInterface(self.about, Icon.INFO, "关于", NavigationItemPosition.BOTTOM)
+        self.about.check.clicked.connect(self.settings.clicked)
+        self.settings.checking.connect(self.about.check.setDisabled)
         self.navigationInterface.expand(useAni=False)
 
         self.jobs = Processes(ROOT)
         self.launcher = Launcher(ROOT, self.jobs)
         self.exiting = False
         self.migrating = False
-        self.shell_index = 0
         self.jobs.opened.connect(self.opened)
         self.jobs.output.connect(self.terminal.append_output)
         self.jobs.finished.connect(self.finished)
@@ -60,7 +64,6 @@ class Window(FluentWindow):
         self.home.banner.launch.clicked.connect(self.start_all)
         self.home.banner.stop.clicked.connect(self.stop_all)
         self.home.web.clicked.connect(lambda: self.browse(CONSOLE_URL))
-        self.terminal.newRequested.connect(self.new_shell)
         self.terminal.stopRequested.connect(self.stop)
         self.terminal.inputSubmitted.connect(self.jobs.send)
         self.tools.requested.connect(self.tool)
@@ -220,11 +223,6 @@ class Window(FluentWindow):
     def browse(url):
         QDesktopServices.openUrl(QUrl(url))
 
-    def new_shell(self):
-        if not self.blocked():
-            self.shell_index += 1
-            self.jobs.start(f"命令行 {self.shell_index}", (shell(ROOT),))
-
     def stop(self, name):
         if name in PORTS or name == self.launcher.phase:
             self.launcher.cancel()
@@ -236,7 +234,12 @@ class Window(FluentWindow):
 
     def closeEvent(self, event):
         event.ignore()
-        if self.tray.isSystemTrayAvailable():
+        if self.exiting:
+            return
+        if not self.settings.minimize.isChecked():
+            if self.confirm("停止服务并退出？", "将停止启动器管理的所有服务和工具，并退出小智 AI。", "停止并退出"):
+                self.quit_app()
+        elif self.tray.isSystemTrayAvailable():
             self.hide()
         else:
             self.showMinimized()

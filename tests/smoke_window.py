@@ -64,16 +64,20 @@ def run():
 
 def exercise(window, preview):
     window.switchTo(window.terminal)
-    window.new_shell()
-    window.new_shell()
+    from app.services.commands import Command
+    from PySide6.QtCore import Qt
+    from PySide6.QtGui import QInputMethodEvent
+    command = Command(ROOT, ROOT / "runtime/conda_env/python.exe",
+                      ("-u", "-c", "print('收到' + input()); input()"))
+    window.jobs.start("输入测试", (command,))
     QTest.qWait(500)
-    entry = window.terminal.sessions["命令行 2"].entry
-    entry.setText("echo 你好小智")
-    entry.returnPressed.emit()
+    log = window.terminal.sessions["输入测试"].log
+    event = QInputMethodEvent()
+    event.setCommitString("你好小智")
+    QApplication.sendEvent(log, event)
+    QTest.keyClick(log, Qt.Key_Return)
     QTest.qWait(400)
-    log = window.terminal.sessions["命令行 2"].log.toPlainText()
-    assert "你好小智" in log, repr(log)
-    assert "你好小智" not in window.terminal.sessions["命令行 1"].log.toPlainText()
+    assert "收到你好小智" in log.toPlainText(), repr(log.toPlainText())
     for page in [window.terminal, window.tools, window.settings]:
         window.switchTo(page)
         QTest.qWait(400)

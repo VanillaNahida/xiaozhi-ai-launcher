@@ -3,8 +3,9 @@
 import os
 import threading
 from pathlib import Path
-from PySide6.QtCore import QProcess, QProcessEnvironment, QSettings, Signal
-from qfluentwidgets import (CheckBox, SpinBox, ComboBox, FluentIcon as Icon,
+from PySide6.QtCore import QFileInfo, QProcess, QProcessEnvironment, QSettings, Signal
+from PySide6.QtWidgets import QFileIconProvider
+from qfluentwidgets import (InfoBarPosition, SwitchButton, CheckBox, SpinBox, ComboBox, FluentIcon as Icon,
                             InfoBar, PrimaryPushButton, PushButton)
 
 import updates
@@ -97,6 +98,7 @@ class ToolsPage(Page):
 class SettingsPage(Page):
     result = Signal(object)
     ready = Signal()
+    checking = Signal(bool)
 
 
     def __init__(self):
@@ -105,6 +107,7 @@ class SettingsPage(Page):
 
         self.available = None
         self.busy = False
+        self.manual = False
         self.section("桌面端")
         version = Row(app_icon(), f"小智 AI Desktop   v{updates.VERSION}", updates.REPO)
         self.check = version.add(PrimaryPushButton("检查更新"))
@@ -127,9 +130,11 @@ class SettingsPage(Page):
         self.path = Row(Icon.FOLDER, "一键包目录", str(ROOT))
         self.content.addWidget(self.path)
         self.folder = self.path.add(PushButton("打开目录"))
-        self.content.addWidget(Row(Icon.CODE, "内置 Python", str(ROOT / "runtime/conda_env/python.exe")))
+        python = str(ROOT / "runtime/conda_env/python.exe")
+        logo = QFileIconProvider().icon(QFileInfo(python))
+        self.content.addWidget(Row(logo, "内置 Python", python))
         self.section("终端")
-        row = Row(Icon.FONT_SIZE, "终端字号", "同时调整日志和输入框，默认 12 px")
+        row = Row(Icon.FONT_SIZE, "终端字号", "同时调整日志和输入文字，默认 12 px")
         self.size_box = row.add(SpinBox())
         self.size_box.setRange(9, 28)
         self.size_box.setSuffix(" px")
@@ -137,12 +142,22 @@ class SettingsPage(Page):
         self.size_box.valueChanged.connect(lambda value: self.settings.setValue("terminalSize", value))
         self.content.addWidget(row)
         self.section("窗口")
-        self.content.addWidget(Row(Icon.FONT, "内嵌字体", "本软件使用 MiSans 字体。终端使用 JetBrains Mono，中文回退至 MiSans。"))
-        self.content.addWidget(Row(Icon.HIDE, "关闭时最小化到托盘", "再次启动会恢复已有窗口。要完全退出，请使用托盘菜单。"))
+        row = Row(Icon.HIDE, "关闭时最小化到托盘", "关闭此选项后，点击窗口关闭按钮将提示确认，随后停止服务并退出。")
+        self.preferences = QSettings(str(ROOT / "data/desktop.ini"), QSettings.IniFormat)
+        self.minimize = row.add(SwitchButton())
+        self.minimize.setOnText("开启")
+        self.minimize.setOffText("关闭")
+        self.minimize.setChecked(self.preferences.value("minimizeToTray", True, type=bool))
+        self.minimize.checkedChanged.connect(self.save_minimize)
+        self.content.addWidget(row)
         self.content.addStretch()
         self.result.connect(self.handle)
         if updates.RECOVERED:
             self.status.setText("上次更新未成功，已回滚。详见 desktop-update.log。")
+
+    def save_minimize(self, enabled):
+        self.preferences.setValue("minimizeToTray", enabled)
+        self.preferences.sync()
 
     def source_changed(self, value):
         self.settings.setValue("source", value)
@@ -154,14 +169,16 @@ class SettingsPage(Page):
         if self.available:
             self.ready.emit()
         else:
-            self.fetch()
+            self.fetch(manual=True)
 
-    def fetch(self):
+    def fetch(self, manual=False):
         if self.busy:
             return
+        self.manual = manual
         self.busy = True
         self.source.setEnabled(False)
         self.check.setEnabled(False)
+        self.checking.emit(True)
         source = self.source.currentText()
         self.status.setText(f"正在读取 {source} 的版本标签…")
 
@@ -179,10 +196,16 @@ class SettingsPage(Page):
         self.busy = False
         self.source.setEnabled(True)
         self.check.setEnabled(True)
+        self.checking.emit(False)
         if isinstance(result, Exception):
             self.status.setText(f"检查失败 · {result}")
+            if self.manual:
+                InfoBar.error("检查更新失败", str(result), parent=self.window())
         elif result is None:
-            self.status.setText("没有发现更高版本。")
+            message = f"你已经是最新版v{updates.VERSION}了！"
+            self.status.setText(message)
+            if self.manual:
+                InfoBar.success("检查更新", message, position=InfoBarPosition.TOP_RIGHT, parent=self.window())
         else:
             self.available, self.notes = result
             self.check.setText("查看更新")

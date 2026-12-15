@@ -50,11 +50,6 @@ def services(root: Path) -> dict[str, Command]:
     }
 
 
-def shell(root: Path):
-    # Redirected cmd.exe reads a byte at a time and corrupts CP65001 input.
-    return Command(root, CMD, ("/d", "/k", "chcp 936 >nul"), encoding="gbk")
-
-
 def environment(root: Path):
     rt = root / "runtime"
     env = QProcessEnvironment.systemEnvironment()

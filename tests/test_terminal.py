@@ -57,8 +57,8 @@ class TerminalTest(unittest.TestCase):
             page.open_tab(CONFIG)
             page.set_running(CONFIG, True)
             session = page.sessions[CONFIG]
-            self.assertFalse(session.entry.isEnabled())
-            self.assertEqual(session.entry.placeholderText(), "请在弹出的窗口中完成密钥配置")
+            self.assertFalse(not session.log.isReadOnly())
+            self.assertEqual(session.log.toolTip(), "请在弹出的窗口中完成密钥配置")
             page.finish(CONFIG, 1)
             self.assertIn("按回车键关闭终端", session.log.toPlainText())
             QTest.keyClick(session.log, key)
@@ -71,7 +71,6 @@ class TerminalTest(unittest.TestCase):
         page.set_font_size(17)
         page.open_tab("B")
         for tab in page.sessions.values():
-            self.assertEqual(tab.entry.font().pixelSize(), 17)
             self.assertEqual(tab.log.font().pixelSize(), 17)
         page.finish("B", 0)
         self.assertNotIn("B", page.sessions)
@@ -85,7 +84,13 @@ class TerminalTest(unittest.TestCase):
         settings = SettingsPage()
         events = []
         settings.ready.connect(lambda: events.append(settings.notes))
-        settings.handle(None)
+        with patch("app.ui.settings.InfoBar.success") as notice:
+            settings.handle(None)
+            notice.assert_not_called()
+            settings.manual = True
+            settings.handle(None)
+            from updates import VERSION
+            self.assertEqual(notice.call_args.args[1], f"你已经是最新版v{VERSION}了！")
         settings.handle(OSError())
         self.assertFalse(events)
         settings.handle((update, "更新说明内容"))
@@ -117,7 +122,7 @@ class TerminalTest(unittest.TestCase):
         page = self.page
         page.open_tab("一")
         page.set_running("一", True)
-        page.sessions["一"].entry.setText("draft")
+        QTest.keyClicks(page.sessions["一"].log, "draft")
         page.open_tab("二")
         page.set_running("二", True)
         page.append_output("一", "background")
@@ -129,33 +134,47 @@ class TerminalTest(unittest.TestCase):
         self.assertIs(page.stack.currentWidget(), page.sessions["一"])
         sent = []
         page.inputSubmitted.connect(lambda name, text: sent.append((name, text)))
-        QTest.keyClick(page.sessions["一"].entry, Qt.Key_Return)
+        QTest.keyClick(page.sessions["一"].log, Qt.Key_Return)
         self.assertEqual(sent, [("一", "draft")])
         page.open_tab("二")
         self.assertEqual(page.tabs.count(), 2)
-        page.sessions["二"].send.click()
+        QTest.keyClick(page.sessions["二"].log, Qt.Key_Return)
         self.assertEqual(sent[-1], ("二", ""))
 
-    def test_overflow_plus_and_middle_click(self):
+    def test_overflow_and_middle_click(self):
         page = self.page
-        new = []
-        page.newRequested.connect(lambda: new.append(True))
-        page.add.click()
-        self.assertEqual(new, [True])
         for i in range(12):
             page.open_tab(str(i))
         self.app.processEvents()
         self.assertTrue(page.tabs.rect().contains(page.tabs.tabRect(11).center()))
-        self.assertTrue(page.rect().contains(page.add.mapTo(page, page.add.rect().center())))
         QTest.mouseClick(page.tabs, Qt.MiddleButton, pos=page.tabs.tabRect(11).center())
         self.assertNotIn("11", page.sessions)
         self.assertIs(page.stack.currentWidget(), page.sessions["10"])
 
+    def test_inline_input(self):
+        from PySide6.QtGui import QInputMethodEvent
+        self.page.set_running("A", True)
+        log = self.page.sessions["A"].log
+        log.output("start\rprogress> ")
+        QTest.mouseClick(log.viewport(), Qt.LeftButton)
+        QTest.keyClick(log, Qt.Key_Backspace)
+        ime = QInputMethodEvent()
+        ime.setCommitString("中文")
+        self.app.sendEvent(log, ime)
+        QTest.keyClicks(log, "ab")
+        QTest.keyClick(log, Qt.Key_Left)
+        QTest.keyClick(log, Qt.Key_Backspace)
+        self.assertEqual(log.toPlainText(), "progress> 中文b")
+        QTest.keyClick(log, Qt.Key_Return)
+        QTest.keyClick(log, Qt.Key_Up)
+        self.assertEqual(log.draft(), "中文b")
+
     def test_keyboard_tab_controls(self):
         page = self.page
         page.open_tab("A")
-        page.newRequested.connect(lambda: page.open_tab("B"))
         QTest.keyClick(page, Qt.Key_T, Qt.ControlModifier)
+        self.assertEqual(page.tabs.count(), 1)
+        page.open_tab("B")
         self.assertIs(page.stack.currentWidget(), page.sessions["B"])
         QTest.keyClick(page, Qt.Key_Tab, Qt.ControlModifier)
         self.assertIs(page.stack.currentWidget(), page.sessions["A"])
@@ -188,13 +207,14 @@ class TerminalTest(unittest.TestCase):
         self.assertIs(page.stack.currentWidget(), page.empty)
         self.assertFalse(page.stop.isEnabled())
 
-    def test_logs_strip_ansi_and_keep_selection(self):
+    def test_logs_render_ansi_and_keep_selection(self):
         page = self.page
         page.append_output("A", "\033[1;3")
         page.append_output("A", "2mOK\033[0m\r")
         page.append_output("A", "\n\033]0;title\007中文\n")
         log = page.sessions["A"].log
         self.assertEqual(log.toPlainText(), "OK\n中文\n")
+        self.assertEqual(log.document().firstBlock().begin().fragment().charFormat().foreground().color().name(), "#13a10e")
         log.selectAll()
         page.append_output("A", "more")
         self.assertTrue(log.textCursor().hasSelection())
@@ -202,6 +222,48 @@ class TerminalTest(unittest.TestCase):
         self.assertEqual(log.toPlainText(), "")
         page.append_output("A", "line\n" * 6000)
         self.assertEqual(log.blockCount(), 5000)
+
+
+
+    def test_close_preference(self):
+        from tempfile import TemporaryDirectory
+        from pathlib import Path
+        from app.ui.settings import SettingsPage
+        from app.ui.window import Window
+        from unittest.mock import Mock
+        with TemporaryDirectory() as directory, patch("app.ui.settings.ROOT", Path(directory)):
+            settings = SettingsPage()
+            self.assertTrue(settings.minimize.isChecked())
+            settings.minimize.setChecked(False)
+            restored = SettingsPage()
+            self.assertFalse(restored.minimize.isChecked())
+            window = Mock(settings=restored, exiting=False)
+            window.confirm.return_value = False
+            Window.closeEvent(window, Mock())
+            window.quit_app.assert_not_called()
+            window.confirm.return_value = True
+            Window.closeEvent(window, Mock())
+            window.quit_app.assert_called_once()
+            settings.deleteLater()
+            restored.deleteLater()
+
+    def test_about_cache(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from app.ui.about import AboutPage, SITE, AVATAR
+        from app.ui.branding import LOGO
+        with TemporaryDirectory() as directory, patch("app.ui.about.ROOT", Path(directory)):
+            page = AboutPage()
+            self.assertTrue(page.apply_profile(SITE, b'<p class="motto">Hello &amp; Qt</p>'))
+            self.assertTrue(page.apply_profile(AVATAR, LOGO.read_bytes()))
+            restored = AboutPage()
+            with patch("app.ui.about.threading.Thread") as thread:
+                restored.show()
+                thread.assert_not_called()
+            self.assertEqual(restored.motto.text(), "Hello & Qt")
+            restored.close()
+            restored.deleteLater()
+            page.deleteLater()
 
 
 if __name__ == "__main__":
