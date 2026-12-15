@@ -40,16 +40,19 @@ class Plan:
     def summary(self):
         db = "包含 MySQL 8.4.7 数据库和连接凭据。" if self.database else (
             "未找到旧数据库，仅导入配置。首次初始化时会生成新的本地数据库凭据。")
-        return "、".join(self.groups) + "\n" + db + "\n同名配置和数据目录会整体替换，旧内容备份到 backup。"
+        return "、".join(self.groups) + "\n" + db + "\n同名配置和数据目录会整体替换，旧内容备份到 archive/migration-*。"
 
 
 def inspect(source: Path, root: Path) -> Plan:
     source, root = source.resolve(), root.resolve()
-    if source == root or source in root.parents or root in source.parents:
+    local_archive = (source.parent in (root / "archive", root / "backup")
+                     and source.name.startswith("legacy-"))
+    if source == root or source in root.parents or (root in source.parents and not local_archive):
         raise ValueError("请选择独立的旧版一键包目录，不能选择当前目录或其上下级目录。")
-    if not ((source / "scripts/main.py").is_file() and (source / SERVER).is_dir()
+    entries = ("scripts/main.py", "archive/scripts/main.py", "scripts/migrate_desktop.py")
+    if not (any((source / entry).is_file() for entry in entries) and (source / SERVER).is_dir()
             and (source / APP_CONFIG).is_file()):
-        raise ValueError("请选择旧版全模块一键包根目录，应包含 scripts/main.py 和 src/main 下的服务。")
+        raise ValueError("请选择旧包根目录或完整的 legacy-* 归档，需包含旧版脚本和 src/main 下的服务。")
     paths, groups = [], []
     for label, choices in GROUPS.items():
         present = [path for path in choices if (source / path).exists()]
@@ -140,15 +143,15 @@ def migrate(plan: Plan) -> Path:
             targets.append(CREDENTIALS)
     if SERVER / "data" in targets:
         targets.append(SECRET_MARK)
-    for path in [*targets, Path("backup"), WELCOME]:
+    for path in [*targets, Path("archive"), WELCOME]:
         if (root / path).resolve() != root / path:
             raise ValueError(f"目标路径已重定向：{path}")
     with tempfile.TemporaryDirectory(prefix=".migration-", dir=root) as tmp:
         stage = Path(tmp)
         _prepare(plan, stage)
         _offline(plan)
-        (root / "backup").mkdir(exist_ok=True)
-        backup = Path(tempfile.mkdtemp(prefix="migration-", dir=root / "backup"))
+        (root / "archive").mkdir(exist_ok=True)
+        backup = Path(tempfile.mkdtemp(prefix="migration-", dir=root / "archive"))
         changed = []
         try:
             for path in targets:

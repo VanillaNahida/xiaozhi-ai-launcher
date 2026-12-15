@@ -57,6 +57,19 @@ class MigrationTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             m.inspect(self.old, self.new)
 
+    def test_local_legacy_archives(self):
+        for folder, entry in (("archive", "archive/scripts/main.py"), ("backup", "scripts/main.py")):
+            source = self.new / folder / "legacy-example"
+            put(source / entry)
+            put(source / m.APP_CONFIG)
+            put(source / m.CONFIG, b"manager-api: {}")
+            backup = m.migrate(m.inspect(source, self.new))
+            self.assertEqual(backup.parent, self.new / "archive")
+            self.assertTrue((source / m.CONFIG).exists())
+            self.assertEqual((self.new / m.CONFIG).read_bytes(), b"manager-api: {}")
+        with self.assertRaises(ValueError):
+            m.inspect(self.new / "archive", self.new)
+
     def test_offline(self):
         from types import SimpleNamespace
         m.psutil.process_iter.return_value = [SimpleNamespace(info={"name": "mysqld.exe"})]
