@@ -14,7 +14,7 @@ import updates
 from ..services.commands import AI, MYSQL, PORTS, ROOT, services, shell
 from ..services.launcher import CONSOLE_URL, Launcher, listening
 from ..services.processes import Processes
-from ..services.tools import CONFIG, MYSQL_INIT, TEST_PAGE, tools
+from ..services.tools import CONFIG, MYSQL_INIT, SERVER_UPDATE, TEST_PAGE, tools
 from .branding import app_icon
 from .home import HomePage
 from .migration import MigrationDialog
@@ -67,6 +67,7 @@ class Window(FluentWindow):
         self.tools.migrate.clicked.connect(lambda: self.migrate())
         self.settings.folder.clicked.connect(lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(str(ROOT))))
         self.settings.ready.connect(self.install)
+        self.server_update = None
         self.updater = None
         self.terminal.set_font_size(self.settings.size_box.value())
         self.settings.size_box.valueChanged.connect(self.terminal.set_font_size)
@@ -187,6 +188,19 @@ class Window(FluentWindow):
         if tool.url and listening(8006):
             self.warn("测试页端口 8006 已被占用。")
             return
+        if name == SERVER_UPDATE:
+            from .server_update import ServerUpdate
+            dialog = ServerUpdate(ROOT, self)
+            self.server_update = dialog
+            try:
+                QTimer.singleShot(0, dialog.worker.start)
+                dialog.exec()
+            finally:
+                self.server_update = None
+                dialog.deleteLater()
+                if dialog.quit_requested:
+                    QTimer.singleShot(0, self.quit_app)
+            return
         self.jobs.start(name, tool.commands)
         self.switchTo(self.terminal)
         if tool.url:
@@ -235,6 +249,15 @@ class Window(FluentWindow):
         self.activateWindow()
 
     def quit_app(self):
+        if self.server_update is not None:
+            dialog = self.server_update
+            dialog.reject()
+            if dialog.busy:
+                dialog.label.setText("正在等待更新任务结束并清理临时文件，随后退出…")
+                dialog.quit_requested = True
+            else:
+                QTimer.singleShot(0, self.quit_app)
+            return
         if self.migrating:
             self.restore()
             return
@@ -246,7 +269,7 @@ class Window(FluentWindow):
         self.refresh()
 
     def install(self):
-        if self.exiting or self.migrating:
+        if self.exiting or self.migrating or self.server_update is not None:
             return
         if not self.isVisible() or self.isMinimized():
             self.tray.showMessage("发现新版本", self.settings.status.text())

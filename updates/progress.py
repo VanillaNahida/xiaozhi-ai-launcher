@@ -30,8 +30,8 @@ class Progress(QDialog):
     replaced = Signal(int, int, str)
     finished_download = Signal(object)
 
-    def __init__(self, update, pid):
-        super().__init__()
+    def __init__(self, update, pid, *, parent=None, title=None):
+        super().__init__(parent)
         self.update_info = update
         self.pid = pid
         self.busy = True
@@ -72,7 +72,7 @@ class Progress(QDialog):
             layout.addLayout(line)
             return line
 
-        header = row(label(f"更新至 {update.tag}", "title"), label(f"更新源：{update.source}", "badge"))
+        header = row(label(title or f"更新至 {update.tag}", "title"), label(f"更新源：{update.source}", "badge"))
         logo = QLabel()
         logo.setPixmap(self.windowIcon().pixmap(48, 48))
         header.insertWidget(0, logo)
@@ -176,7 +176,7 @@ class Progress(QDialog):
         if self.lock.isLocked():
             self.lock.unlock()
 
-    def show_replacement(self, done, total, name):
+    def mark_files(self, name):
         items = self.groups.get(name, [])
         for item in items:
             item.setText(1, "已替换")
@@ -185,6 +185,9 @@ class Progress(QDialog):
             self.files.scrollToItem(items[-1])
         self.completed += len(items)
         self.show_count()
+
+    def show_replacement(self, done, total, name):
+        self.mark_files(name)
         self.advance("正在替换文件", 75 + 23 * done // total)
         self.label.setText(f"已替换 {name}" if done else "正在安装新版文件…")
         if done == total:

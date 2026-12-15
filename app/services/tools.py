@@ -9,6 +9,7 @@ CONFIG = "服务器密钥"
 CONFIG_HINT = "请在弹出的窗口中完成密钥配置"
 MYSQL_INIT = "初始化 MySQL"
 SHELL = "虚拟环境终端"
+SERVER_UPDATE = "更新服务端代码"
 TEST_PAGE = "服务器测试页"
 
 _CONFIG = "配置与初始化"
@@ -79,8 +80,8 @@ def tools(root: Path) -> list[Tool]:
              (script(maintenance, "pack"), dependencies(scripts)),
              warning="将从 GitHub 下载原一键包的配置工具并安装依赖，覆盖前会备份旧文件。",
              requires_idle=True),
-        Tool("更新服务端代码", _MAINTAIN, "同步上游小智服务端代码并安装主服务依赖。",
-             (script(maintenance, "server"), dependencies(server)),
+        Tool(SERVER_UPDATE, _MAINTAIN, "同步上游小智服务端代码并安装主服务依赖。",
+             (),
              warning="将从 GitHub 更新 src/main 下的服务代码。覆盖前会备份旧文件，请先保存本地修改。",
              requires_idle=True),
         Tool("更新依赖", _MAINTAIN, "安装主服务和已检测到的音乐服务依赖。",

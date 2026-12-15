@@ -7,6 +7,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 import zipfile
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path, PureWindowsPath
@@ -34,16 +35,31 @@ UI_PACKAGES = ("PySide6", "PySide6-Addons", "PySide6-Essentials", "PySide6-Pdf",
                "PySideSix-Frameless-Window", "darkdetect", "pywin32", "psutil")
 
 
-def download(repo: str, path: Path):
+class Cancelled(Exception):
+    pass
+
+
+def download(repo: str, path: Path, progress=None):
     url = f"https://codeload.github.com/{repo}/zip/refs/heads/main"
-    print(f"从 {repo} 获取 main 分支…")
+
     with urlopen(url, timeout=60) as response, path.open("xb") as out:
-        while block := response.read(1024 * 1024):
+        total = int(response.headers.get("Content-Length") or 0)
+        start, previous = time.monotonic(), 0
+        while True:
+            if progress and progress.cancelled.is_set():
+                raise Cancelled()
+            block = response.read1(128 * 1024)
+            if not block:
+                break
             if out.tell() + len(block) > MAX_DOWNLOAD:
                 raise ValueError("下载包过大。")
             out.write(block)
-            if out.tell() % (16 * 1024 * 1024) == 0:
-                print(f"已下载 {out.tell() // 1048576} MB")
+            elapsed = time.monotonic() - start
+            if progress and (elapsed >= 0.25 or out.tell() == total or not previous and out.tell() == len(block)):
+                progress.received.emit(out.tell(), total, (out.tell() - previous) / max(elapsed, 0.001))
+                start, previous = time.monotonic(), out.tell()
+        if total and out.tell() != total:
+            raise ValueError("下载不完整，请重试。")
 
 
 def destination(mode: str, member: zipfile.ZipInfo) -> Path | None:
@@ -101,7 +117,7 @@ def extract(archive: Path, stage: Path, root: Path, mode: str):
     return changes
 
 
-def install(root: Path, stage: Path, changes: list[Path], mode: str):
+def install(root: Path, stage: Path, changes: list[Path], mode: str, progress=None):
     if not changes:
         print("没有需要替换的文件。")
         return
@@ -121,6 +137,8 @@ def install(root: Path, stage: Path, changes: list[Path], mode: str):
             target.parent.mkdir(parents=True, exist_ok=True)
             (stage / relative).replace(target)
             changed.append(relative)
+            if progress:
+                progress.replaced.emit(len(changed), len(changes), relative.as_posix())
     except (OSError, KeyboardInterrupt):
         for relative in reversed(changed):
             previous = backup / relative
@@ -131,7 +149,7 @@ def install(root: Path, stage: Path, changes: list[Path], mode: str):
         raise
 
 
-def install_deps(requirements: Path, stage: Path):
+def install_deps(requirements: Path, stage: Path, **options):
     # Never let a server-side upgrade replace Qt while the desktop UI is running.
     pins = []
     for package in UI_PACKAGES:
@@ -142,7 +160,38 @@ def install_deps(requirements: Path, stage: Path):
     constraints = stage / "desktop-constraints.txt"
     constraints.write_text("\n".join(pins) + "\n", encoding="utf-8")
     subprocess.run([sys.executable, "-m", "pip", "install", "-c", str(constraints),
-                    "-r", str(requirements), "-i", MIRROR], cwd=requirements.parent, check=True)
+                    "-r", str(requirements), "-i", MIRROR], cwd=requirements.parent, check=True, **options)
+
+
+def update_server(root, progress):
+    # Never release the dialog until the download and staging directory are gone.
+    with tempfile.TemporaryDirectory(dir=root, prefix=".server-update-") as tmp:
+        stage = Path(tmp)
+        archive = stage / "upstream.zip"
+        download(REPOS["server"], archive, progress)
+        progress.verifying.emit()
+        if progress.cancelled.is_set():
+            raise Cancelled()
+        changes = extract(archive, stage, root, "server")
+        if progress.cancelled.is_set():
+            raise Cancelled()
+        progress.manifest.emit({p.as_posix(): [p.as_posix()] for p in changes})
+        try:
+            install(root, stage, changes, "server", progress)
+        except OSError:
+            progress.manifest.emit({p.as_posix(): [p.as_posix()] for p in changes})
+            raise
+        progress.phase_changed.emit("安装服务端依赖", 95, "正在检查并安装 Python 依赖，请稍候…")
+        requirements = root / "src/main/xiaozhi-server/requirements.txt"
+        with (stage / "pip.log").open("w+b") as log:
+            try:
+                install_deps(requirements, stage, stdout=log, stderr=subprocess.STDOUT,
+                             stdin=subprocess.DEVNULL, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            except subprocess.CalledProcessError as exc:
+                log.seek(max(0, log.tell() - 600))
+                reason = log.read().decode("utf8", "replace").strip()
+                raise RuntimeError("代码已同步，依赖安装失败。请在配置与工具中重试“更新依赖”。\n" + reason[-300:]) from exc
+        progress.phase_changed.emit("清理临时文件", 99, "正在移除下载包和解压目录…")
 
 
 def repair_opus(root: Path, stage: Path):
