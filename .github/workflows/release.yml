@@ -1,0 +1,107 @@
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: '版本标签，必须与所选提交的 VERSION 一致，例如 v0.2.0'
+        required: true
+        type: string
+      notes:
+        description: '更新说明（留空使用 CHANGELOG.md 或 GitHub 自动生成的说明）'
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ inputs.tag }}
+  cancel-in-progress: false
+
+jobs:
+  github:
+    if: github.repository == 'VanillaNahida/xiaozhi-ai-launcher' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Validate version and build the update archive
+        env:
+          TAG: ${{ inputs.tag }}
+          CNB_CONFIGURED: ${{ secrets.CNB_TOKEN != '' }}
+        run: |
+          set -euo pipefail
+          [[ "$CNB_CONFIGURED" == true ]] || { echo "::error::请先设置 CNB_TOKEN"; exit 1; }
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::标签格式应为 vX.Y.Z"; exit 1; }
+          [[ "$TAG" == "v$(tr -d '\r\n' < VERSION)" ]] || { echo "::error::标签和 VERSION 不一致"; exit 1; }
+          if git show-ref --verify --quiet "refs/tags/$TAG"; then
+            [[ "$(git rev-parse "refs/tags/$TAG^{commit}")" == "$GITHUB_SHA" ]] || {
+              echo "::error::已有标签指向不同提交，禁止覆盖"; exit 1;
+            }
+          fi
+          name="xiaozhi-ai-launcher-$TAG"
+          mkdir -p "$RUNNER_TEMP/package"
+          git archive --format=zip --prefix="$name/" -o "$RUNNER_TEMP/package/$name.zip" "$GITHUB_SHA"
+          python3 - <<'PY'
+          import os, tempfile, zipfile
+          from pathlib import Path
+          from updates.install import _extract
+          tag = os.environ["TAG"]
+          archive = Path(os.environ["RUNNER_TEMP"]) / "package" / f"xiaozhi-ai-launcher-{tag}.zip"
+          with zipfile.ZipFile(archive) as z:
+              if z.testzip():
+                  raise ValueError("ZIP 校验失败")
+          with tempfile.TemporaryDirectory() as tmp:
+              _extract(archive, Path(tmp), tag[1:])
+          PY
+          cd "$RUNNER_TEMP/package"
+          sha256sum "$name.zip" > "$name.zip.sha256"
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+          NOTES: ${{ inputs.notes }}
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/package"
+          zip="$dir/xiaozhi-ai-launcher-$TAG.zip"
+          if [[ -n "$NOTES" ]]; then
+            printf '%s\n' "$NOTES" > "$dir/CHANGELOG.md"
+          elif [[ -s CHANGELOG.md ]]; then
+            cp CHANGELOG.md "$dir/CHANGELOG.md"
+          fi
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            if [[ -s "$dir/CHANGELOG.md" ]]; then
+              gh release edit "$TAG" --notes-file "$dir/CHANGELOG.md"
+            fi
+            gh release upload "$TAG" "$zip" "$zip.sha256" --clobber
+          else
+            args=(--generate-notes)
+            if [[ -s "$dir/CHANGELOG.md" ]]; then args=(--notes-file "$dir/CHANGELOG.md"); fi
+            gh release create "$TAG" --target "$GITHUB_SHA" --title "小智 AI Launcher $TAG" \
+              "${args[@]}" "$zip" "$zip.sha256"
+          fi
+          gh release view "$TAG" --json body --jq '.body' > "$dir/CHANGELOG.md"
+          gh release upload "$TAG" "$dir/CHANGELOG.md" --clobber
+      - uses: actions/upload-artifact@v4
+        with:
+          name: repository
+          path: ${{ runner.temp }}/package/*
+          compression-level: 0
+          if-no-files-found: error
+
+  sync:
+    needs: github
+    uses: ./.github/workflows/sync-to-cnb.yml
+    with:
+      tag: ${{ inputs.tag }}
+      reuse_package: true
+    secrets:
+      CNB_TOKEN: ${{ secrets.CNB_TOKEN }}
+      CNB_USERNAME: ${{ secrets.CNB_USERNAME }}

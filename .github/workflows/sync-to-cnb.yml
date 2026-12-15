@@ -1,6 +1,19 @@
 name: Sync to CNB
 
 on:
+  workflow_call:
+    inputs:
+      tag:
+        type: string
+        required: true
+      reuse_package:
+        type: boolean
+        default: false
+    secrets:
+      CNB_TOKEN:
+        required: true
+      CNB_USERNAME:
+        required: false
   push:
     branches: ['**']
     tags: ['**']
@@ -25,7 +38,7 @@ env:
 jobs:
   package:
     runs-on: ubuntu-latest
-    if: github.event_name != 'schedule' && !github.event.deleted
+    if: github.event_name != 'schedule' && !github.event.deleted && !inputs.reuse_package
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
@@ -98,7 +111,9 @@ jobs:
 
   publish:
     needs: [package, mirror]
-    if: needs.package.outputs.publish == 'true' && needs.mirror.outputs.synced == 'true'
+    if: |
+      !cancelled() && needs.mirror.outputs.synced == 'true' &&
+      (inputs.reuse_package || needs.package.outputs.publish == 'true')
     runs-on: ubuntu-latest
     timeout-minutes: 20
     concurrency:
@@ -112,6 +127,23 @@ jobs:
         with:
           name: repository
           path: ${{ runner.temp }}/package
+      - uses: oras-project/setup-oras@v1
+      - name: Publish and verify the CNB OCI artifact
+        env:
+          CNB_TOKEN: ${{ secrets.CNB_TOKEN }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/package"
+          zip="xiaozhi-ai-launcher-v${RELEASE_TAG#v}.zip"
+          sha256sum --check "$zip.sha256"
+          ref="oci.cnb.cool/${CNB_REPO,,}/launcher:v${RELEASE_TAG#v}"
+          printf '%s' "$CNB_TOKEN" | oras login oci.cnb.cool -u cnb --password-stdin
+          oras push "$ref" "$zip:application/zip" "$zip.sha256:text/plain"
+          mkdir -p "$RUNNER_TEMP/verify"
+          oras pull "$ref" -o "$RUNNER_TEMP/verify"
+          cmp "$zip" "$RUNNER_TEMP/verify/$zip"
+          cmp "$zip.sha256" "$RUNNER_TEMP/verify/$zip.sha256"
+          echo "CNB OCI: `$ref`" >> "$GITHUB_STEP_SUMMARY"
       - name: Sync release notes and replace ZIP and checksum
         env:
           GH_TOKEN: ${{ github.token }}
