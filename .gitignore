@@ -1,0 +1,15 @@
+.venv/
+__pycache__/
+.previous/
+*.log
+*.pyc
+/.xiaozhi-update-*/
+/dist/
+/runtime/
+/src/
+/backup/
+/data/
+/MySQL密码.txt
+/.preview/
+/.maintenance-*/
+/.migration-*/

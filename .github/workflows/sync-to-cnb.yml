@@ -1,0 +1,119 @@
+name: Sync to CNB
+
+on:
+  push:
+    branches: ['**']
+    tags: ['**']
+  release:
+    types: [published, edited]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 已有版本标签，如 v0.2.0。留空时仅同步代码并打包当前提交
+        required: false
+        type: string
+  schedule:
+    - cron: '17 3 * * *'
+
+permissions:
+  contents: read
+
+env:
+  CNB_REPO: VanillaNahida/xiaozhi-ai-launcher
+  RELEASE_TAG: ${{ github.event.release.tag_name || inputs.tag || (github.ref_type == 'tag' && github.ref_name) || '' }}
+
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    if: github.event_name != 'schedule' && !github.event.deleted
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Archive every tracked file at the selected revision
+        id: archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          ref="$GITHUB_SHA"
+          label="${GITHUB_SHA:0:12}"
+          if [[ -n "$RELEASE_TAG" ]]; then
+            git check-ref-format "refs/tags/$RELEASE_TAG"
+            ref=$(git rev-parse --verify "refs/tags/$RELEASE_TAG^{commit}")
+            if [[ "$RELEASE_TAG" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              version=$(git show "$ref:VERSION" | tr -d '\r\n')
+              [[ "$version" == "${RELEASE_TAG#v}" ]] || { echo 'Tag 与 VERSION 不匹配'; exit 1; }
+              label="v$version"
+              echo "publish=true" >> "$GITHUB_OUTPUT"
+            fi
+          fi
+          name="xiaozhi-ai-launcher-$label"
+          mkdir -p "$RUNNER_TEMP/package"
+          git archive --format=zip --prefix="$name/" -o "$RUNNER_TEMP/package/$name.zip" "$ref"
+          cd "$RUNNER_TEMP/package"
+          unzip -tq "$name.zip"
+          sha256sum "$name.zip" > "$name.zip.sha256"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: repository
+          path: ${{ runner.temp }}/package/*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+    outputs:
+      publish: ${{ steps.archive.outputs.publish }}
+
+  mirror:
+    runs-on: ubuntu-latest
+    if: github.repository == 'VanillaNahida/xiaozhi-ai-launcher'
+    timeout-minutes: 10
+    concurrency:
+      group: cnb-mirror
+      cancel-in-progress: false
+    outputs:
+      synced: ${{ steps.push.outputs.synced }}
+    steps:
+      - name: Sync all branches and tags
+        id: push
+        env:
+          CNB_TOKEN: ${{ secrets.CNB_TOKEN }}
+          CNB_USERNAME: ${{ secrets.CNB_USERNAME }}
+          GIT_TERMINAL_PROMPT: '0'
+        run: |
+          set -euo pipefail
+          if [[ -z "$CNB_TOKEN" ]]; then
+            echo "::notice::CNB_TOKEN 未配置，跳过同步。配置后请手动运行本工作流。"
+            exit 0
+          fi
+          git init --bare -q mirror.git
+          cd mirror.git
+          git fetch -q "https://github.com/$GITHUB_REPOSITORY.git" \
+            '+refs/heads/*:refs/heads/*' '+refs/tags/*:refs/tags/*'
+          git -c credential.helper= \
+            -c credential.helper='!f() { echo "username=${CNB_USERNAME:-cnb}"; echo "password=$CNB_TOKEN"; }; f' \
+            push "https://cnb.cool/$CNB_REPO.git" 'refs/heads/*:refs/heads/*' 'refs/tags/*:refs/tags/*'
+          echo "synced=true" >> "$GITHUB_OUTPUT"
+
+  publish:
+    needs: [package, mirror]
+    if: needs.package.outputs.publish == 'true' && needs.mirror.outputs.synced == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    concurrency:
+      group: cnb-release-${{ github.event.release.tag_name || inputs.tag || github.ref_name }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: repository
+          path: ${{ runner.temp }}/package
+      - name: Sync release notes and replace ZIP and checksum
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CNB_TOKEN: ${{ secrets.CNB_TOKEN }}
+        run: bash .github/publish-cnb.sh

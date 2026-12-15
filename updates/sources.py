@@ -1,0 +1,97 @@
+"""Read remote Git tags and download the corresponding source archive."""
+
+import re
+from dataclasses import dataclass
+from pathlib import Path
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
+
+ROOT = Path(__file__).resolve().parents[1]
+VERSION = (ROOT / "VERSION").read_text(encoding="utf-8-sig").strip()
+REPO = "VanillaNahida/xiaozhi-ai-launcher"
+HOSTS = {"CNB": "https://cnb.cool", "GitHub": "https://github.com"}
+SOURCES = tuple(HOSTS)
+MAX_REFS = 16 * 1024**2
+MAX_DOWNLOAD = 512 * 1024**2
+STABLE = re.compile(r"[vV]?([0-9]{1,9}\.[0-9]{1,9}\.[0-9]{1,9})")
+
+
+@dataclass(frozen=True)
+class Update:
+    source: str
+    tag: str
+
+    @property
+    def version(self) -> str:
+        match = STABLE.fullmatch(self.tag)
+        if not match:
+            raise ValueError("版本号必须使用三段数字，例如 v1.2.3")
+        return match[1]
+
+    @property
+    def url(self) -> str:
+        if not STABLE.fullmatch(self.tag):
+            raise ValueError("无效的发布标签")
+        prefix = "/-/git" if self.source == "CNB" else ""
+        return f"{HOSTS[self.source]}/{REPO}{prefix}/archive/refs/tags/{self.tag}.zip"
+
+
+def _open(url):
+    request = Request(url, headers={"User-Agent": f"XiaozhiDesktop/{VERSION}"})
+    try:
+        response = urlopen(request, timeout=30)
+    except HTTPError as exc:
+        if exc.code in (401, 403, 404):
+            raise RuntimeError(
+                f"无法读取 {url}（HTTP {exc.code}），请检查仓库是否公开、标签是否已发布。"
+            ) from exc
+        raise
+    if not response.url.startswith("https://"):
+        response.close()
+        raise RuntimeError("更新源重定向到非 HTTPS 地址")
+    return response
+
+
+def _tags(data: bytes):
+    # Git smart HTTP v0. Read the advertised refs without cloning or logging in.
+    if not data.startswith(b"001e# service=git-upload-pack\n0000") or not data.endswith(b"0000"):
+        raise ValueError("更新源未返回完整的 Git 标签列表")
+    for name in re.findall(rb" refs/tags/([^\0\n]+)", data):
+        tag = name.decode("utf-8", errors="replace")
+        if STABLE.fullmatch(tag):
+            yield tag
+
+
+def _number(version):
+    return tuple(map(int, version.split(".")))
+
+
+def check(source: str = "CNB") -> Update | None:
+    """Find the greatest stable tag, irrespective of the server's ordering."""
+    url = f"{HOSTS[source]}/{REPO}.git/info/refs?service=git-upload-pack"
+    with _open(url) as response:
+        raw = response.read(MAX_REFS + 1)
+    if len(raw) > MAX_REFS:
+        raise ValueError("远端 Git 引用列表过大")
+    newest = max((Update(source, tag) for tag in _tags(raw)),
+                 key=lambda item: _number(item.version), default=None)
+    if newest is None:
+        raise ValueError("仓库尚未发布正式版本标签（如 v1.2.3）")
+    if _number(newest.version) > _number(Update(source, VERSION).version):
+        return newest
+    return None
+
+
+def download(update: Update, target: Path) -> None:
+    total = 0
+    with _open(update.url) as response, target.open("xb") as output:
+        size = int(response.headers.get("Content-Length", "0"))
+        if size > MAX_DOWNLOAD:
+            raise ValueError("更新包超过 512 MiB")
+        while chunk := response.read(256 * 1024):
+            total += len(chunk)
+            if total > MAX_DOWNLOAD:
+                raise ValueError("更新包超过 512 MiB")
+            output.write(chunk)
+    if size and size != total:
+        raise ValueError("更新包下载不完整")
