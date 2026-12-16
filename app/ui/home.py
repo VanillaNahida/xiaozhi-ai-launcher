@@ -8,7 +8,7 @@ from PySide6.QtWidgets import QHBoxLayout, QLabel, QVBoxLayout, QWidget
 from qfluentwidgets import (FluentIcon as Icon, PrimaryPushButton, PushButton,
                             StrongBodyLabel, TransparentPushButton, isDarkTheme)
 
-from ..services.commands import AI, API, MYSQL, PORTS, REDIS, WEB
+from ..services.commands import AI, API, MYSQL, PORTS, REDIS, WEB, WEB_REPAIR
 from .branding import LOGO, service_icon
 from .widgets import Page, Row, muted
 
@@ -110,9 +110,12 @@ class HomePage(Page):
     def refresh(self, jobs, launcher):
         count = len(PORTS.keys() & jobs.active.keys())
         self.count.setText(f"{count} / 5 个服务进程运行中")
-        self.banner.launch.setEnabled(not launcher.phase and count < 5 and not jobs.stopping)
+        repairing = WEB_REPAIR in jobs.active
+        self.banner.launch.setEnabled(not launcher.phase and count < 5 and not jobs.stopping and not repairing)
         self.banner.stop.setEnabled(bool(jobs.active) or bool(launcher.phase))
-        if launcher.phase:
+        if repairing:
+            caption = "正在修复管理前端依赖，请在终端查看进度。"
+        elif launcher.phase:
             caption = f"正在启动   ·   {launcher.phase}，请在终端查看进度。"
         elif count == 5:
             caption = "五个服务进程均已启动，可在终端查看运行日志。"
@@ -128,5 +131,5 @@ class HomePage(Page):
             color = ("#53D9BE" if isDarkTheme() else "#008573") if running else "#8795A3"
             status.setStyleSheet(f"color:{color};font:13px 'MiSans'")
             status.setText("●  正在停止" if stopping else ("●  运行中" if running else "●  未启动"))
-            toggle.setEnabled(not stopping and not launcher.phase)
+            toggle.setEnabled(not stopping and not launcher.phase and (not repairing or running))
             toggle.setText("停止" if running else "启动")

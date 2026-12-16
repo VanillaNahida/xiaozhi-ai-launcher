@@ -9,9 +9,9 @@ from qfluentwidgets import (InfoBarPosition, SwitchButton, CheckBox, SpinBox, Co
                             InfoBar, PrimaryPushButton, PushButton)
 
 import updates
-from ..services.commands import ROOT
+from ..services.commands import ROOT, WEB
 from ..services.tools import tools
-from .branding import app_icon
+from .branding import app_icon, service_icon
 from .widgets import Page, Row, muted
 
 
@@ -126,6 +126,10 @@ class SettingsPage(Page):
         self.status = muted("更新会重启控制端，并保留服务端、配置、数据库及运行环境。")
         self.status.setWordWrap(True)
         self.content.addWidget(self.status)
+        self.section("管理前端")
+        row = Row(service_icon(WEB), "前端依赖", "每次启动前自动安装依赖。修复时会检查内置 Node.js 和 npm，并重装前端依赖。")
+        self.repair_web = row.add(PushButton("修复依赖"))
+        self.content.addWidget(row)
         self.section("本地文件")
         self.path = Row(Icon.FOLDER, "一键包目录", str(ROOT))
         self.content.addWidget(self.path)

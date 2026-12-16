@@ -6,9 +6,12 @@ from pathlib import Path
 
 from PySide6.QtCore import QProcessEnvironment
 
+from .web import NODE_DIR
+
 ROOT = Path(__file__).resolve().parents[2]
 
 MYSQL, REDIS, WEB, API, AI = "MySQL", "Redis", "管理前端", "管理 API", "小智 AI"
+WEB_REPAIR = "修复前端依赖"
 PORTS = {MYSQL: 3306, REDIS: 6379, WEB: 8001, API: 8002, AI: 8000}
 CMD = Path(os.environ.get("COMSPEC", r"C:\Windows\System32\cmd.exe"))
 
@@ -29,20 +32,27 @@ def runtime_path(root: Path, relative: str) -> Path:
     return root / "runtime" / relative
 
 
+def web_command(root: Path, *, repair=False) -> Command:
+    script = root / "app/services/web.py"
+    web = root / "src/main/manager-web"
+    # Node and npm are recoverable, so don't reject a missing runtime at preflight.
+    return Command(web, runtime_path(root, "conda_env/python.exe"),
+                   ("-u", str(script), "repair" if repair else "serve"),
+                   (script, web / "package.json"))
+
+
 def services(root: Path) -> dict[str, Command]:
     rt, src = root / "runtime", root / "src/main"
     mysql = rt / "mysql-8.4.7"
     redis = rt / "Redis"
-    web, api = src / "manager-web", src / "manager-api"
+    api = src / "manager-api"
     ai = src / "xiaozhi-server"
-    npm = "npm run serve" if (web / "node_modules/.bin/vue-cli-service.cmd").exists() else "npm install && npm run serve"
     return {
         MYSQL: Command(root, mysql / "bin/mysqld.exe",
                        (f"--defaults-file={mysql / 'my.ini'}", "--console"), (mysql / "my.ini",)),
         REDIS: Command(root / "data", redis / "redis-server.exe",
                        (str(redis / "redis.windows.conf"),), (redis / "redis.windows.conf",)),
-        WEB: Command(web, CMD, ("/d", "/c", "chcp 65001 >nul & " + npm),
-                     (web / "package.json", rt / "nodejs-v24.11.0/npm.cmd", rt / "nodejs-v24.11.0/node.exe")),
+        WEB: web_command(root),
         API: Command(api, CMD, ("/d", "/c", "chcp 65001 >nul & mvn spring-boot:run"),
                      (api / "pom.xml", rt / "jdk-21.0.9/bin/java.exe", rt / "maven-3.9.11/bin/mvn.cmd")),
         AI: Command(ai, rt / "conda_env/python.exe", ("-u", "app.py"),
@@ -55,7 +65,7 @@ def environment(root: Path):
     env = QProcessEnvironment.systemEnvironment()
     paths = {
         "JAVA_HOME": "jdk-21.0.9", "M2_HOME": "maven-3.9.11", "JDK_PATH": "jdk-21.0.9/bin",
-        "MAVEN_PATH": "maven-3.9.11/bin", "PYTHON_PATH": "conda_env", "NODE_PATH": "nodejs-v24.11.0",
+        "MAVEN_PATH": "maven-3.9.11/bin", "PYTHON_PATH": "conda_env", "NODE_PATH": NODE_DIR,
         "MYSQL_PATH": "mysql-8.4.7/bin", "REDIS_PATH": "Redis", "RUNTIME_PATH": "",
     }
     for key, value in paths.items():

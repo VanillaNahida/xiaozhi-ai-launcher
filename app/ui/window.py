@@ -11,7 +11,7 @@ from qfluentwidgets import (Action, FluentIcon as Icon, FluentWindow, InfoBar, M
                             NavigationItemPosition, SystemTrayMenu)
 
 import updates
-from ..services.commands import AI, MYSQL, PORTS, ROOT, services
+from ..services.commands import AI, MYSQL, PORTS, ROOT, WEB, WEB_REPAIR, services, web_command
 from ..services.launcher import CONSOLE_URL, Launcher, listening
 from ..services.processes import Processes
 from ..services.tools import CONFIG, MYSQL_INIT, SERVER_UPDATE, TEST_PAGE, tools
@@ -69,6 +69,7 @@ class Window(FluentWindow):
         self.tools.requested.connect(self.tool)
         self.tools.migrate.clicked.connect(lambda: self.migrate())
         self.settings.folder.clicked.connect(lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(str(ROOT))))
+        self.settings.repair_web.clicked.connect(self.repair_web)
         self.settings.ready.connect(self.install)
         self.server_update = None
         self.updater = None
@@ -124,6 +125,8 @@ class Window(FluentWindow):
 
     def refresh(self):
         self.home.refresh(self.jobs, self.launcher)
+        repairing = WEB_REPAIR in self.jobs.active
+        self.settings.repair_web.setText("查看进度" if repairing else "修复依赖")
         if self.exiting and not self.jobs.active:
             self.tray.hide()
             QApplication.exit()
@@ -138,14 +141,29 @@ class Window(FluentWindow):
 
     def finished(self, name, code):
         self.terminal.finish(name, code)
-        if code and name not in self.jobs.stopping and code != -1:
+        if name == WEB_REPAIR and code == 0:
+            InfoBar.success("前端依赖已修复", "现在可以启动管理前端。", parent=self)
+        elif code and name not in self.jobs.stopping and code != -1:
             self.warn(f"{name} 已退出，退出码 {code}。请查看终端。")
 
     def blocked(self):
-        locked = self.jobs.stopping or any(t.requires_idle and t.name in self.jobs.active for t in tools(ROOT))
+        locked = self.jobs.stopping or WEB_REPAIR in self.jobs.active or any(
+            t.requires_idle and t.name in self.jobs.active for t in tools(ROOT))
         if locked:
             self.warn("请等待维护或停止操作完成。")
         return bool(locked)
+
+    def repair_web(self):
+        if WEB_REPAIR in self.jobs.active:
+            self.logs(WEB_REPAIR)
+            return
+        if self.blocked():
+            return
+        if self.launcher.phase or WEB in self.jobs.active or listening(PORTS[WEB]):
+            self.warn("请等待一键启动结束并停止管理前端，再修复依赖。")
+            return
+        self.jobs.start(WEB_REPAIR, (web_command(ROOT, repair=True),))
+        self.switchTo(self.terminal)
 
     def start_all(self):
         if self.blocked() or self.launcher.phase:
