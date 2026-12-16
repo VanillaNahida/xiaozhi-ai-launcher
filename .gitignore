@@ -2,6 +2,7 @@
 __pycache__/
 .previous/
 *.log
+/logs/
 *.pyc
 /.xiaozhi-update-*/
 /dist/

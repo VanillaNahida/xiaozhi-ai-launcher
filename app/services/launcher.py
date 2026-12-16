@@ -32,6 +32,7 @@ class Launcher(QObject):
         self.timer.setInterval(1000)
         self.timer.timeout.connect(self.tick)
         jobs.finished.connect(self.completed)
+        self.error.connect(jobs.logs.event)
         self.deadline = 0
 
     @property
@@ -67,6 +68,8 @@ class Launcher(QObject):
 
     def wait(self, phase):
         self.phase = phase
+        if phase:
+            self.jobs.logs.event(f"一键启动 · {phase}")
         self.changed.emit()
 
     def start_databases(self):

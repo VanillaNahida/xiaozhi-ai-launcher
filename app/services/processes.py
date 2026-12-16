@@ -7,6 +7,7 @@ from pathlib import Path
 from PySide6.QtCore import QObject, QProcess, QTimer, Signal
 
 from .commands import Command, MYSQL, REDIS, environment
+from .logs import ServiceLogs
 from .tools import CONFIG, CONFIG_HINT
 
 
@@ -21,6 +22,10 @@ class Processes(QObject):
         self.root = root
         self.active: dict[str, QProcess] = {}
         self.stopping = set()
+        self.logs = ServiceLogs(root)
+        self.opened.connect(self.logs.opened)
+        self.output.connect(self.logs.output)
+        self.finished.connect(self.logs.finished)
 
     def start(self, name: str, commands: tuple[Command, ...]):
         if name in self.active:

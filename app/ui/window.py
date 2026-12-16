@@ -15,6 +15,7 @@ from ..services.commands import AI, MYSQL, PORTS, ROOT, WEB, WEB_REPAIR, service
 from ..services.launcher import CONSOLE_URL, Launcher, listening
 from ..services.processes import Processes
 from ..services.tools import CONFIG, MYSQL_INIT, SERVER_UPDATE, TEST_PAGE, tools
+from .analysis import AnalysisPage
 from .branding import app_icon
 from .home import HomePage
 from .migration import MigrationDialog
@@ -36,10 +37,13 @@ class Window(FluentWindow):
         self.setWindowIcon(app_icon())
         self.navigationInterface.setExpandWidth(190)
         self.navigationInterface.setMinimumExpandWidth(970)
+        self.jobs = Processes(ROOT)
         self.home, self.terminal = HomePage(), TerminalPage()
+        self.analysis = AnalysisPage(ROOT, self.jobs.logs)
         self.tools, self.settings = ToolsPage(), SettingsPage()
         self.addSubInterface(self.home, Icon.HOME, "服务概览")
         self.addSubInterface(self.terminal, Icon.COMMAND_PROMPT, "终端")
+        self.addSubInterface(self.analysis, Icon.ROBOT, "AI 分析")
         self.addSubInterface(self.tools, Icon.DEVELOPER_TOOLS, "配置与工具")
         self.addSubInterface(self.settings, Icon.SETTING, "设置与更新", NavigationItemPosition.BOTTOM)
         self.about = AboutPage()
@@ -48,7 +52,6 @@ class Window(FluentWindow):
         self.settings.checking.connect(self.about.check.setDisabled)
         self.navigationInterface.expand(useAni=False)
 
-        self.jobs = Processes(ROOT)
         self.launcher = Launcher(ROOT, self.jobs)
         self.exiting = False
         self.migrating = False
@@ -189,7 +192,7 @@ class Window(FluentWindow):
                 self.tool(CONFIG)
                 return
             if listening(PORTS[name]):
-                self.warn(f"端口 {PORTS[name]} 已被占用。")
+                self.launcher.error.emit(f"{name} 端口 {PORTS[name]} 已被占用。")
                 return
             self.jobs.start(name, (services(ROOT)[name],))
             self.switchTo(self.terminal)
