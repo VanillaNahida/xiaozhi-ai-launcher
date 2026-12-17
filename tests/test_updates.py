@@ -25,6 +25,12 @@ def archive(prefix="", **overrides):
         "app/__init__.py": "",
         "updates/__init__.py": "",
         "updates/replacer.py": "# candidate",
+        "scripts/init_config_pyside6.py": "# wizard",
+        "scripts/mysql_config_tool.py": "# mysql",
+        "scripts/requirements.txt": "# deps",
+        "docs/tools.md": "docs",
+        "LICENSE": "MIT",
+        "CHANGELOG.md": "notes",
         "data/user.txt": "never install this",
         "runtime/VERSION": "untouched",
         "src/service.py": "untouched",
@@ -82,6 +88,14 @@ class TagTests(unittest.TestCase):
             with patch.object(sources, "_open", return_value=raw), self.assertRaises(ValueError):
                 updates.check()
 
+    def test_manual_package_update_uses_main_branch_of_selected_source(self):
+        self.assertEqual(
+            updates.Branch("CNB").url,
+            f"https://cnb.cool/{updates.REPO}/-/git/archive/refs/heads/main.zip")
+        self.assertEqual(
+            updates.Branch("GitHub", "main").url,
+            f"https://github.com/{updates.REPO}/archive/refs/heads/main.zip")
+
 
 class UpdateTests(unittest.TestCase):
     def setUp(self):
@@ -108,6 +122,34 @@ class UpdateTests(unittest.TestCase):
         response.headers = {"Content-Length": str(len(data))}
         with patch.object(sources, "_open", return_value=response):
             return updates.prepare(updates.Update("CNB", "v0.10.2"))
+
+    def prepare_full(self, data, source="CNB"):
+        response = BytesIO(data)
+        response.headers = {"Content-Length": str(len(data))}
+        with patch.object(sources, "_open", return_value=response):
+            return install.prepare(updates.Branch(source, "main"), full=True)
+
+    def test_full_package_prepare_stages_whole_repo_and_skips_local_data(self):
+        stage = self.prepare_full(archive(**{"scripts/maintenance.py": "print('new')"}))
+        candidate = stage / "candidate"
+        self.assertEqual((candidate / "scripts/maintenance.py").read_text(), "print('new')")
+        self.assertEqual((candidate / "docs/tools.md").read_text(), "docs")
+        self.assertEqual((candidate / "LICENSE").read_text(), "MIT")
+        for protected in ("data", "runtime", "src"):
+            self.assertFalse((candidate / protected).exists())
+        with patch.object(replacer, "_start"), patch.object(replacer, "_verify_startup"):
+            replacer.replace(stage, full=True)
+        self.assertEqual((self.root / "scripts/maintenance.py").read_text(), "print('new')")
+        self.assertEqual((self.root / "docs/tools.md").read_text(), "docs")
+        self.assertEqual((self.root / "LICENSE").read_text(), "MIT")
+        self.assertTrue((self.root / "scripts/init_config_pyside6.py").exists())
+        self.assertEqual((self.root / "data/user.txt").read_text(), "mine")
+        shutil.rmtree(stage)
+
+    def test_full_package_does_not_compare_branch_version_to_tag(self):
+        stage = self.prepare_full(archive(VERSION="9.9.9"))
+        self.assertEqual((stage / "candidate/VERSION").read_text(), "9.9.9")
+        shutil.rmtree(stage)
 
     def test_flat_and_wrapped_archives(self):
         for prefix in ("", "xiaozhi-ai-launcher-0.10.2/"):

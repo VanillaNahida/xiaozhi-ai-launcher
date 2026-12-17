@@ -10,6 +10,7 @@ CONFIG_HINT = "请在弹出的窗口中完成密钥配置"
 MYSQL_INIT = "初始化 MySQL"
 SHELL = "虚拟环境终端"
 SERVER_UPDATE = "更新服务端代码"
+PACK_UPDATE = "更新一键包"
 TEST_PAGE = "服务器测试页"
 
 _CONFIG = "配置与初始化"
@@ -76,9 +77,9 @@ def tools(root: Path) -> list[Tool]:
              (script(server / "performance_tester.py", cwd=server,
                      required=(server / "data/.config.yaml",)),)),
         Tool(SHELL, _TEST, "打开已激活内置 Python 环境的命令提示符。", (shell,)),
-        Tool("更新一键包", _MAINTAIN, "更新全模块配置脚本、向导资源和脚本依赖。",
-             (script(maintenance, "pack"), dependencies(scripts)),
-             warning="将从 GitHub 下载原一键包的配置工具并安装依赖，覆盖前会备份旧文件。",
+        Tool(PACK_UPDATE, _MAINTAIN, "手动从当前下载源（CNB 或 GitHub）下载 main 分支完整仓库 ZIP，热更新替换一键包文件。",
+             (),
+             warning="将下载当前仓库 main 分支的完整 ZIP，替换仓库跟踪的全部文件并重启控制端；运行环境、服务端源码、配置与用户数据会保留。",
              requires_idle=True),
         Tool(SERVER_UPDATE, _MAINTAIN, "同步上游小智服务端代码并安装主服务依赖。",
              (),

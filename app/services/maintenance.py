@@ -15,12 +15,7 @@ from urllib.request import urlopen
 
 
 REPOS = {
-    "pack": "VanillaNahida/xiaozhi-server-full-module-onekey",
     "server": "xinnan-tech/xiaozhi-esp32-server",
-}
-PACK_FILES = {
-    "scripts/init_config_pyside6.py", "scripts/mysql_config_tool.py",
-    "scripts/requirements.txt", "scripts/assets/server_secret_config.gif", "version.json",
 }
 MODULES = {"xiaozhi-server", "manager-api", "manager-web", "manager-mobile", "digital-human"}
 PRESERVE = {
@@ -72,8 +67,6 @@ def destination(mode: str, member: zipfile.ZipInfo) -> Path | None:
     if member.is_dir():
         return None
     relative = parts[1:]  # GitHub's repository-branch/ directory
-    if mode == "pack":
-        return Path(*relative) if "/".join(relative) in PACK_FILES else None
     if len(relative) < 3 or relative[0] != "main" or relative[1] not in MODULES:
         return None
     lowered = [part.lower() for part in relative]
@@ -109,9 +102,7 @@ def extract(archive: Path, stage: Path, root: Path, mode: str):
                 shutil.copyfileobj(src, dst)
             if not target.exists() or not filecmp.cmp(staged, target, shallow=False):
                 changes.append(relative)
-    expected = ({"scripts/requirements.txt", "scripts/init_config_pyside6.py",
-                 "scripts/mysql_config_tool.py"} if mode == "pack" else
-                {"src/main/xiaozhi-server/app.py", "src/main/xiaozhi-server/requirements.txt"})
+    expected = {"src/main/xiaozhi-server/app.py", "src/main/xiaozhi-server/requirements.txt"}
     if not all(Path(name) in seen for name in expected):
         raise ValueError("上游目录结构不匹配，已取消替换。")
     return changes

@@ -38,6 +38,22 @@ class Update:
         return f"{HOSTS[self.source]}/{REPO}{prefix}/archive/refs/tags/{self.tag}.zip"
 
 
+@dataclass(frozen=True)
+class Branch:
+    """A repository branch archive used by the manual full-package update."""
+    source: str = "CNB"
+    name: str = "main"
+
+    @property
+    def tag(self) -> str:
+        return self.name
+
+    @property
+    def url(self) -> str:
+        prefix = "/-/git" if self.source == "CNB" else ""
+        return f"{HOSTS[self.source]}/{REPO}{prefix}/archive/refs/heads/{self.name}.zip"
+
+
 def _open(url):
     headers = {"User-Agent": f"XiaozhiDesktop/{VERSION}"}
     if url.startswith("https://api."):

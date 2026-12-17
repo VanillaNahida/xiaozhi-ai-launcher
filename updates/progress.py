@@ -30,10 +30,11 @@ class Progress(QDialog):
     replaced = Signal(int, int, str)
     finished_download = Signal(object)
 
-    def __init__(self, update, pid, *, parent=None, title=None):
+    def __init__(self, update, pid, *, parent=None, title=None, full=False):
         super().__init__(parent)
         self.update_info = update
         self.pid = pid
+        self.full = full
         self.busy = True
         self.setWindowTitle("小智 AI · 软件更新")
         self.setFixedWidth(520)
@@ -151,18 +152,19 @@ class Progress(QDialog):
             replacer.wait_for_exit(self.pid)
             self.status.emit("正在连接下载源…")
             stage = install.prepare(self.update_info, self.received.emit,
-                                    self.verifying.emit, standalone=False)
+                                    self.verifying.emit, standalone=False, full=self.full)
             candidate = stage / "candidate"
+            names = replacer.targets(candidate, full=self.full)
             groups = {}
-            for name in replacer.TARGETS:
+            for name in names:
                 target = candidate / name
                 groups[name] = sorted(
                     path.relative_to(candidate).as_posix()
                     for path in target.rglob("*") if path.is_file()
                 ) if target.is_dir() else [name]
             self.manifest.emit(groups)
-            self.replaced.emit(0, len(replacer.TARGETS), "")
-            replace_loaded(stage, self.replaced.emit, self.unlock)
+            self.replaced.emit(0, len(names), "")
+            replace_loaded(stage, self.replaced.emit, self.unlock, full=self.full)
             logging.info("新版已启动，更新完成")
         except Exception as exc:
             logging.exception("更新失败")
@@ -255,7 +257,14 @@ def main():
     if not lock.tryLock(0):
         logging.error("已存在运行中的更新器")
         return
-    window = Progress(sources.Update(sys.argv[1], sys.argv[2]), int(sys.argv[3]))
+    full = "--full" in sys.argv[5:]
+    if full:
+        update = sources.Branch(sys.argv[1], sys.argv[2])
+        title = "更新一键包"
+    else:
+        update = sources.Update(sys.argv[1], sys.argv[2])
+        title = None
+    window = Progress(update, int(sys.argv[3]), title=title, full=full)
     window.lock = lock
     window.show()
     window.raise_()

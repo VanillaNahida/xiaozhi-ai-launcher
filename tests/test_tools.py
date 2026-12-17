@@ -90,14 +90,13 @@ class ToolTests(unittest.TestCase):
         self.assertFalse((self.root / "main.py").exists())
         self.assertEqual(next((self.root / "backup").rglob("app.py")).read_bytes(), b"old")
 
-    def test_pack_does_not_modify_runtime_or_desktop(self):
-        archive = self.stage / "pack.zip"
-        with ZipFile(archive, "w") as z:
-            for item in (*maintenance.PACK_FILES, "main.py", "runtime/conda_env/python.exe",
-                         "data/mysql/data", "scripts/init_mysql.py"):
-                z.writestr("pack-main/" + item, b"upstream")
-        changes = maintenance.extract(archive, self.stage, self.root, "pack")
-        self.assertEqual(set(changes), {Path(x) for x in maintenance.PACK_FILES})
+    def test_manual_package_update_is_not_a_terminal_command(self):
+        from app.services.tools import PACK_UPDATE
+        item = self.menu[PACK_UPDATE]
+        self.assertEqual(item.commands, ())
+        self.assertTrue(item.requires_idle)
+        self.assertIn("main", item.description)
+        self.assertIn("重启", item.warning)
 
     def test_zip_traversal_rejected(self):
         archive = self.stage / "invalid.zip"
@@ -114,6 +113,6 @@ class ToolTests(unittest.TestCase):
         with self.assertRaises(FileNotFoundError):
             maintenance.install(self.root, self.stage,
                                 [Path("scripts/existing.py"), Path("scripts/new.py"),
-                                 Path("scripts/missing.py")], "pack")
+                                 Path("scripts/missing.py")], "server")
         self.assertEqual(existing.read_bytes(), b"old")
         self.assertFalse((self.root / "scripts/new.py").exists())

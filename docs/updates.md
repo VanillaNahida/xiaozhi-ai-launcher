@@ -4,6 +4,8 @@
 
 `runtime/`、`src/`、`scripts/`、`data/` 和一键包的 `version.json` 保留原样。桌面端更新不会自动升级 Python 依赖、服务端源码或数据库。
 
+「更新一键包」是单独的手动操作，不会由自动检查或桌面端更新触发：它从设置中选择的下载源获取当前仓库 `main` 分支完整 ZIP，使用与桌面端更新相同的进度窗口热替换仓库跟踪的全部文件（含 `scripts/`、`docs/`、`tests/`、`packaging/` 等），并保留 `runtime/`、`src/`、`data/`、`logs/`、`backup/`、`archive/` 等本地目录与用户数据。旧版终端维护流程及原一键包仓库的单独更新已废弃。
+
 ## 配置 GitHub Actions
 
 在 CNB 创建空的公开仓库 `VanillaNahida/xiaozhi-ai-launcher`，不要初始化 README。在 [GitHub Actions Secrets](https://github.com/VanillaNahida/xiaozhi-ai-launcher/settings/secrets/actions) 添加可推送代码和管理 Release 的 `CNB_TOKEN`。Git 用户名不是 `cnb` 时再设置 `CNB_USERNAME`。
@@ -38,8 +40,8 @@ oras pull oci.cnb.cool/vanillanahida/xiaozhi-ai-launcher/launcher:v0.2.1
 ## 代码职责
 
 - `updates/sources.py` 通过 Git Smart HTTP 读取公开标签。对 `v1.2.3` 或 `1.2.3` 逐段按数字比较，选择大于本地版本的最大正式版，忽略预发布标签、分支和附注标签的解引用记录。
-- `updates/install.py` 将源码 ZIP 下载到与程序同一磁盘的 `.xiaozhi-update-*/` 临时目录。兼容 CNB 平铺文件与 GitHub 多一层目录的归档，校验 ZIP、路径、文件大小、必需文件、Python 语法和 `VERSION`。下载上限为 512 MiB，解压出的桌面端文件上限为 256 MiB。
-- `updates/progress.py` 使用已载入的 `updates/replacer.py`，不执行下载包中的替换脚本。最多等待旧进程退出 60 秒，随后逐项将原文件移入 `previous/`，将新文件从 `candidate/` 移入根目录，再用内置 Python 重启 `main.py`。
+- `updates/install.py` 将源码 ZIP 下载到与程序同一磁盘的 `.xiaozhi-update-*/` 临时目录。兼容 CNB 平铺文件与 GitHub 多一层目录的归档，校验 ZIP、路径、文件大小、必需文件、Python 语法和 `VERSION`。桌面端更新只解压六个目标；手动「更新一键包」的完整模式会解压仓库全部文件并跳过受保护的本地目录。下载上限为 512 MiB，解压出的仓库文件上限为 256 MiB。
+- `updates/progress.py` 使用已载入的 `updates/replacer.py`，不执行下载包中的替换脚本。最多等待旧进程退出 60 秒，随后逐项将原文件移入 `previous/`，将新文件从 `candidate/` 移入根目录，再用内置 Python 重启 `main.py`。手动整仓库更新会替换仓库跟踪的全部顶层文件，并在新窗口确认启动后清理备份。
 - 新窗口调用 `updates.confirm_startup()` 后，更新器清理临时目录。若替换出错或新进程在确认前退出，更新器会尝试还原原文件并重启旧版。旧版可通过 `updates.RECOVERED` 判断已发生回滚。
 
 ## 故障处理

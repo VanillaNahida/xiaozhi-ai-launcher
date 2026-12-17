@@ -14,7 +14,7 @@ import updates
 from ..services.commands import AI, MYSQL, PORTS, ROOT, WEB, WEB_REPAIR, services, web_command
 from ..services.launcher import CONSOLE_URL, Launcher, listening
 from ..services.processes import Processes
-from ..services.tools import CONFIG, MYSQL_INIT, SERVER_UPDATE, TEST_PAGE, tools
+from ..services.tools import CONFIG, MYSQL_INIT, PACK_UPDATE, SERVER_UPDATE, TEST_PAGE, tools
 from .analysis import AnalysisPage
 from .branding import app_icon
 from .home import HomePage
@@ -212,6 +212,11 @@ class Window(FluentWindow):
         if tool.url and listening(8006):
             self.warn("测试页端口 8006 已被占用。")
             return
+        if name == PACK_UPDATE:
+            if self.updater is None:
+                from updates import Branch
+                self.start_updater(Branch(self.settings.source.currentText(), "main"), full=True)
+            return
         if name == SERVER_UPDATE:
             from .server_update import ServerUpdate
             dialog = ServerUpdate(ROOT, self)
@@ -307,16 +312,18 @@ class Window(FluentWindow):
             self.start_updater(update)
         dialog.deleteLater()
 
-    def start_updater(self, update):
+    def start_updater(self, update, full=False):
         if self.updater is not None:
             return
         self.ready_path = ROOT / "data" / (".updater-" + uuid.uuid4().hex)
+        command = [str(ROOT / "runtime/conda_env/pythonw.exe"), "-m", "updates.progress",
+                   update.source, update.tag, str(os.getpid()), self.ready_path.name]
+        if full:
+            command.append("--full")
         try:
             with (ROOT / "desktop-update.log").open("ab") as log:
                 self.updater = subprocess.Popen(
-                    [str(ROOT / "runtime/conda_env/pythonw.exe"), "-m", "updates.progress",
-                     update.source, update.tag, str(os.getpid()), self.ready_path.name],
-                    cwd=ROOT, stdout=log, stderr=log, stdin=subprocess.DEVNULL)
+                    command, cwd=ROOT, stdout=log, stderr=log, stdin=subprocess.DEVNULL)
         except OSError as exc:
             self.warn(f"无法启动更新器 · {exc}")
             return

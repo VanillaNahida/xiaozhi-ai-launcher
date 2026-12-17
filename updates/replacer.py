@@ -9,10 +9,25 @@ import sys
 import time
 
 TARGETS = ("app", "updates", "main.py", "requirements.txt", "Start.bat", "VERSION")
+# Local runtime, data and legacy directories must never come from the archive.
+PROTECTED = {
+    ".git", ".venv", ".preview", ".desktop-update.lock",
+    "__pycache__", "node_modules", "runtime", "src", "data", "logs",
+    "backup", "archive", "migration-assets", "MySQL密码.txt", "desktop-update.log",
+}
 PYTHONW = "runtime/conda_env/pythonw.exe"
 PREFIX = ".xiaozhi-update-"
 STARTUP = "XIAOZHI_UPDATE_STAGE"
 ROLLBACK = "XIAOZHI_UPDATE_RECOVERED"
+
+
+def targets(candidate: Path, full: bool = False):
+    """Return the top-level entries swapped into the package for this update mode."""
+    if not full:
+        return TARGETS
+    protected = {name.casefold() for name in PROTECTED}
+    return sorted((path.name for path in candidate.iterdir()
+                   if path.name.casefold() not in protected), key=str.casefold)
 
 
 def wait_for_exit(pid: int):
@@ -60,20 +75,26 @@ def _verify_startup(proc, stage):
         time.sleep(0.2)
 
 
-def replace(stage: Path, progress=None, before_start=None):
+def replace(stage: Path, progress=None, before_start=None, full: bool = False):
     root = stage.parent
     previous = stage / "previous"
     candidate = stage / "candidate"
+    names = targets(candidate, full=full)
+    if not names:
+        raise ValueError("更新包没有可替换的文件")
     previous.mkdir()
     moved = []
     proc = None
     try:
-        for name in TARGETS:
-            _move(root / name, previous / name)
-            moved.append(name)
+        for name in names:
+            old = root / name
+            existed = old.exists() or old.is_symlink()
+            if existed:
+                _move(old, previous / name)
+            moved.append((name, existed))
             _move(candidate / name, root / name)
             if progress:
-                progress(len(moved), len(TARGETS), name)
+                progress(len(moved), len(names), name)
         if before_start:
             before_start()
         proc = _start(root, **{STARTUP: stage.name})
@@ -81,11 +102,18 @@ def replace(stage: Path, progress=None, before_start=None):
     except Exception:
         if proc is not None and proc.poll() is None:
             raise
-        for name in reversed(moved):
-            if (root / name).exists():
-                _move(root / name, candidate / name)
-            _move(previous / name, root / name)
-        previous.rmdir()
+        for name, existed in reversed(moved):
+            current = root / name
+            if current.exists() or current.is_symlink():
+                _move(current, candidate / name)
+            if existed:
+                _move(previous / name, current)
+        try:
+            previous.rmdir()
+        except OSError:
+            # Keep the backup directory if a rollback step failed so it can be
+            # restored manually from the temporary update directory.
+            pass
         if before_start:
             before_start()
         _start(root, **{ROLLBACK: "1"})
