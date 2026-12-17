@@ -2,7 +2,7 @@
 
 本文件记录各版本的主要变更，Release 工作流会将其作为 GitHub Release 的更新说明。
 
-## [Unreleased]
+## [v0.3.4]
 
 ### 改进
 
