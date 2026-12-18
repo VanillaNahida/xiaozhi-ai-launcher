@@ -9,6 +9,7 @@ __pycache__/
 /runtime/
 /src/
 /backup/
+/archive/migration-*/
 /data/
 /MySQL密码.txt
 /.preview/

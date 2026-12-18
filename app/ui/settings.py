@@ -10,7 +10,7 @@ from qfluentwidgets import (InfoBarPosition, SwitchButton, CheckBox, SpinBox, Co
 
 import updates
 from ..services.commands import ROOT, WEB
-from ..services.tools import tools
+from ..services.tools import MYSQL_INIT, tools
 from .branding import app_icon, service_icon
 from .widgets import Page, Row, muted
 
@@ -58,7 +58,7 @@ class ToolsPage(Page):
                 group = tool.group
                 self.section(group)
             row = Row(icon, tool.name, tool.description)
-            action = row.add(PushButton("打开" if not tool.warning else "执行"))
+            action = row.add(PushButton("打开" if not tool.warning or tool.name == MYSQL_INIT else "执行"))
             action.setFixedWidth(82)
             action.clicked.connect(lambda _, name=tool.name: self.requested.emit(name))
             self.content.addWidget(row)

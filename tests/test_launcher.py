@@ -13,6 +13,7 @@ from PySide6.QtWidgets import QApplication
 from app.services.commands import AI, API, MYSQL, REDIS, WEB, Command, services
 from app.services.launcher import Launcher
 from app.services.processes import Processes
+from app.services.mysql_setup import INI
 from app.services.tools import CONFIG, MYSQL_INIT
 
 
@@ -39,10 +40,17 @@ class LauncherTests(unittest.TestCase):
         self.addCleanup(files.stop)
 
     def test_first_run(self):
-        self.launcher.begin()
+        with patch.object(Command, "missing", return_value=[self.root / INI]):
+            self.launcher.begin()
         self.launcher.begin()
         self.assertEqual(self.order, [MYSQL_INIT])
         (self.root / "data/.mysql_init_sucess").touch()
+        (self.root / INI).parent.mkdir(parents=True)
+        (self.root / INI).touch()
+        self.assertFalse(self.launcher.initialized)
+        (self.root / "data/mysql").mkdir()
+        for filename in ("mysql.ibd", "ibdata1"):
+            (self.root / "data/mysql" / filename).touch()
         self.jobs.finished.emit(MYSQL_INIT, 0)
         self.launcher.tick()
         self.assertEqual(self.order, [MYSQL_INIT, MYSQL, REDIS, WEB])

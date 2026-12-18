@@ -8,6 +8,7 @@ from PySide6.QtCore import QObject, QTimer, Signal
 
 from .commands import AI, API, MYSQL, PORTS, REDIS, WEB, services
 from .processes import Processes
+from . import mysql_setup
 from .tools import CONFIG, MYSQL_INIT, tools
 
 CONSOLE_URL = "http://127.0.0.1:8001"
@@ -37,7 +38,7 @@ class Launcher(QObject):
 
     @property
     def initialized(self):
-        return (self.root / "data/.mysql_init_sucess").is_file()
+        return mysql_setup.initialized(self.root)
 
     @property
     def configured(self):
@@ -51,7 +52,9 @@ class Launcher(QObject):
     def begin(self):
         if self.phase:
             return
-        missing = [str(p) for cmd in services(self.root).values() for p in cmd.missing()]
+        initialized = self.initialized
+        missing = [str(p) for cmd in services(self.root).values() for p in cmd.missing()
+                   if initialized or p != self.root / mysql_setup.INI]
         if missing:
             self.error.emit("缺少运行文件，请检查一键包目录。\n" + "\n".join(missing))
             return
@@ -60,7 +63,7 @@ class Launcher(QObject):
         if busy:
             self.error.emit("端口已被其他进程占用，请先检查以下服务。\n" + "\n".join(busy))
             return
-        if not self.initialized:
+        if not initialized:
             self.wait(MYSQL_INIT)
             self.run_tool(MYSQL_INIT)
         else:

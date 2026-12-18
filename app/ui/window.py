@@ -19,6 +19,8 @@ from .analysis import AnalysisPage
 from .branding import app_icon
 from .home import HomePage
 from .migration import MigrationDialog
+from .mysql_setup import MySQLDialog
+from ..services.mysql_setup import existing
 from ..services.migration import WELCOME
 from .about import AboutPage
 from .settings import SettingsPage, ToolsPage
@@ -54,7 +56,7 @@ class Window(FluentWindow):
 
         self.launcher = Launcher(ROOT, self.jobs)
         self.exiting = False
-        self.migrating = False
+        self.setup_active = False
         self.jobs.opened.connect(self.opened)
         self.jobs.output.connect(self.terminal.append_output)
         self.jobs.finished.connect(self.finished)
@@ -88,16 +90,16 @@ class Window(FluentWindow):
             QTimer.singleShot(750, self.settings.fetch)
 
     def migrate(self, first=False):
-        if self.jobs.active or self.launcher.phase or self.settings.busy:
+        if self.setup_active or self.jobs.active or self.launcher.phase or self.settings.busy:
             self.warn("迁移前请停止全部服务和终端，并完成桌面更新。")
             return
-        self.migrating = True
+        self.setup_active = True
         try:
             dialog = MigrationDialog(self, first)
             dialog.exec()
             dialog.deleteLater()
         finally:
-            self.migrating = False
+            self.setup_active = False
             self.refresh()
 
     def init_tray(self):
@@ -150,7 +152,7 @@ class Window(FluentWindow):
             self.warn(f"{name} 已退出，退出码 {code}。请查看终端。")
 
     def blocked(self):
-        locked = self.jobs.stopping or WEB_REPAIR in self.jobs.active or any(
+        locked = self.setup_active or self.jobs.stopping or WEB_REPAIR in self.jobs.active or any(
             t.requires_idle and t.name in self.jobs.active for t in tools(ROOT))
         if locked:
             self.warn("请等待维护或停止操作完成。")
@@ -174,6 +176,13 @@ class Window(FluentWindow):
         if not self.launcher.initialized:
             if self.jobs.active:
                 self.warn("首次初始化数据库前请先停止全部进程。")
+                return
+            try:
+                if existing(ROOT):
+                    self.tool(MYSQL_INIT)
+                    return
+            except OSError as exc:
+                self.warn(str(exc))
                 return
             if not self.confirm("首次启动", "将创建本地 MySQL 数据库，生成密码并写入管理 API 配置。凭据将保存在一键包的 MySQL密码.txt 中。", "初始化并启动"):
                 return
@@ -206,6 +215,21 @@ class Window(FluentWindow):
         tool = next(t for t in tools(ROOT) if t.name == name)
         if tool.requires_idle and (self.jobs.active or self.launcher.phase):
             self.warn("该操作需要独占一键包，请先停止全部服务和终端。")
+            return
+        if name == MYSQL_INIT:
+            if self.settings.busy:
+                self.warn("请等待桌面更新完成后再初始化。")
+                return
+            self.setup_active = True
+            try:
+                dialog = MySQLDialog(self, ROOT)
+                dialog.exec()
+                dialog.deleteLater()
+            except OSError as exc:
+                self.warn(str(exc))
+            finally:
+                self.setup_active = False
+                self.refresh()
             return
         if tool.warning and not self.confirm(name, tool.warning, "继续"):
             return
@@ -287,7 +311,7 @@ class Window(FluentWindow):
             else:
                 QTimer.singleShot(0, self.quit_app)
             return
-        if self.migrating:
+        if self.setup_active:
             self.restore()
             return
         if self.exiting:
@@ -298,7 +322,7 @@ class Window(FluentWindow):
         self.refresh()
 
     def install(self):
-        if self.exiting or self.migrating or self.server_update is not None:
+        if self.exiting or self.setup_active or self.server_update is not None:
             return
         if not self.isVisible() or self.isMinimized():
             self.tray.showMessage("发现新版本", self.settings.status.text())
